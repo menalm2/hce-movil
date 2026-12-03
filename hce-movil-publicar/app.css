@@ -138,6 +138,9 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .tabla td.der, .tabla th.der { text-align: right; white-space: nowrap; }
 .grupo-reportes { margin: 14px 2px 4px; font-size: .95rem; color: var(--gris); text-transform: uppercase; letter-spacing: .03em; }
 .primario.whatsapp { background: #1f9e55; border-color: #1f9e55; }
+.acciones-grafico { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip.video { background: #111a2b; color: #fff; border-color: #111a2b; }
+.video-vista { background: #05080f; border-radius: 12px; margin: 8px 0; }
 .tipos-grafico { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip.mini { min-height: 30px; padding: 3px 10px; font-size: .8rem; }
 .chip.activo { background: var(--azul); color: #fff; border-color: var(--azul); }

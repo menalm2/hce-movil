@@ -5,6 +5,7 @@ import { h, poner, vaciar, hoyTexto, fechaCorta, primerDiaMes, sumarDias, edadPa
 import { NOTIFICABLES } from './notificables.js';
 import { dibujar, aBlob, tiene, NOMBRE_TIPO } from './graficos.js';
 import { hisOficialPdf, turnoHis } from './his.js';
+import { grabarVideo, puedeVideo } from './video.js';
 import { PANELES, grafico as graficoPanel, indicadores, tablaDe, grabada, interrumpida, PRIORIDAD } from './paneles.js';
 
 // Fila de atención (ver filaEstadistica en app.js):
@@ -544,7 +545,9 @@ function tarjetaGrafico(g, rep) {
 	return h('div', { class: 'tarjeta grafico' },
 		h('div', { class: 'grafico-cabecera' }, h('h3', null, g.titulo), selector),
 		lienzo,
-		h('button', { class: 'chip', onclick: () => compartirImagen(g, rep) }, 'Compartir imagen del gráfico'));
+		h('div', { class: 'acciones-grafico' },
+			h('button', { class: 'chip', onclick: () => compartirImagen(g, rep) }, 'Compartir imagen del gráfico'),
+			puedeVideo(g) ? h('button', { class: 'chip video', onclick: () => crearVideo(g, rep) }, 'Crear video 360°') : null));
 }
 
 function tablaHtml(t) {
@@ -574,6 +577,24 @@ async function hisOficial(rep, f, paraImprimir) {
 	await api.registrar(paraImprimir ? 'HIS oficial (impreso)' : 'HIS oficial', rep.filtro.join(' · '), []);
 	api.entregarArchivo(doc.output('blob'), nombreArchivo('HIS', f.dia, medicoU ? api.nombreUsuario(medicoU) : '', 'pdf'),
 		paraImprimir ? 'HIS listo: ábralo y elija Imprimir' : 'HIS en formato oficial');
+}
+
+// Video del gráfico girando dos vueltas en 3D (más de presentación que de estadística)
+async function crearVideo(g, rep) {
+	const vista = h('div', { class: 'video-vista' });
+	const estado = h('p', { class: 'nota' }, 'Preparando…');
+	const hoja = h('div', { class: 'hoja' }, h('div', { class: 'panel' }, h('h3', null, 'Video del gráfico'), vista, estado,
+		h('p', { class: 'nota' }, 'Mantenga esta pantalla abierta mientras se graba (10 segundos).')));
+	document.body.append(hoja);
+	try {
+		const { blob, extension } = await grabarVideo(g, rep.filtro[0], vista, p => { estado.textContent = `Grabando… ${Math.round(p * 100)} %`; });
+		hoja.remove();
+		await api.registrar('Video de gráfico', `${rep.titulo}: ${g.titulo} · ${rep.filtro.join(' · ')}`, []);
+		api.entregarArchivo(blob, nombreArchivo(rep.titulo, g.titulo, extension), 'Video del gráfico');
+	} catch (e) {
+		estado.textContent = 'Este celular no pudo grabar el video: ' + (e.message || e);
+		hoja.querySelector('.panel').append(h('button', { class: 'enlace', onclick: () => hoja.remove() }, 'Cerrar'));
+	}
 }
 
 async function compartirImagen(g, rep) {

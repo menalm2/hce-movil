@@ -8,18 +8,18 @@ import {
 import * as P from './pdf.js';
 import * as R from './reportes.js';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
 	roles: {},
 	permisos: {
 		medico: { verOtros: false, imprimirOtros: false, estOtros: true, hisOtros: false },
-		jefatura: { verOtros: true, imprimirOtros: true, estOtros: true, hisOtros: true },
 	},
 	bloqueoMin: 5,
 };
-const ROLES = { medico: 'Médico', jefatura: 'Jefatura', admin: 'Administrador' };
+// 03/12/2026: sin rol Jefatura (pedido del propietario); quien necesite ver todo entra como administrador
+const ROLES = { medico: 'Médico', admin: 'Administrador' };
 
 const S = {
 	estado: null, usuarios: [], config: null, usuario: null, rol: null,
@@ -48,13 +48,14 @@ async function iniciar() {
 async function cargarConfig() {
 	const guardada = (await A.leer('config')) || {};
 	const c = structuredClone(CONFIG_INICIAL);
-	Object.assign(c.roles, guardada.roles || {});
-	for (const r of ['medico', 'jefatura']) Object.assign(c.permisos[r], (guardada.permisos || {})[r] || {});
+	// Un rol guardado que ya no existe (Jefatura) vuelve al de HCE
+	for (const [id, r] of Object.entries(guardada.roles || {})) if (ROLES[r]) c.roles[id] = r;
+	Object.assign(c.permisos.medico, (guardada.permisos || {}).medico || {});
 	if (guardada.bloqueoMin) c.bloqueoMin = guardada.bloqueoMin;
 	S.config = c;
 }
 
-function rolDe(u) { return S.config.roles[u.id] || (u.admin ? 'admin' : 'medico'); }
+function rolDe(u) { return ROLES[S.config.roles[u.id]] ? S.config.roles[u.id] : (u.admin ? 'admin' : 'medico'); }
 function puede(permiso) { return S.rol === 'admin' || !!S.config.permisos[S.rol]?.[permiso]; }
 // Como HCE: el código del profesional se compara sin espacios ni ceros a la izquierda
 export const mismoCodigo = (a, b) => { const n = x => String(x ?? '').trim().replace(/^0+/, ''); return n(a) !== '' && n(a) === n(b); };
@@ -474,7 +475,7 @@ function entregarArchivo(blob, nombre, titulo) {
 		compartir ? h('button', { class: 'primario whatsapp', onclick: async () => { try { await navigator.share({ files: [archivo] }); } catch { /* cancelado */ } } }, 'Enviar por WhatsApp') : null,
 		compartir ? h('p', { class: 'nota' }, 'En la lista que aparece, toque WhatsApp y elija el chat.') : null,
 		compartir ? h('button', { class: 'secundario', onclick: async () => { try { await navigator.share({ files: [archivo], title: titulo }); } catch { /* cancelado */ } } }, 'Compartir de otra forma (correo, imprimir…)') : null,
-		h('a', { class: 'boton secundario', href: enlace, download: nombre, target: '_blank', rel: 'noopener' }, blob.type === 'image/png' ? 'Abrir / descargar imagen' : 'Abrir / descargar PDF'),
+		h('a', { class: 'boton secundario', href: enlace, download: nombre, target: '_blank', rel: 'noopener' }, blob.type === 'image/png' ? 'Abrir / descargar imagen' : blob.type.startsWith('video') ? 'Abrir / descargar video' : /csv|text/.test(blob.type) ? 'Abrir / descargar archivo' : 'Abrir / descargar PDF'),
 		h('button', { class: 'enlace', onclick: () => hoja.remove() }, 'Cerrar')));
 	document.body.append(hoja);
 }
@@ -560,11 +561,6 @@ function pantallaConfiguracion() {
 			permiso('medico', 'imprimirOtros', 'Imprimir historias y recetas de otros médicos'),
 			permiso('medico', 'estOtros', 'Ver estadísticas de otros médicos y del servicio'),
 			permiso('medico', 'hisOtros', 'Ver e imprimir el registro diario (HIS) de otros médicos')),
-		h('div', { class: 'tarjeta' }, h('h3', null, 'Jefatura'),
-			permiso('jefatura', 'verOtros', 'Ver pacientes y atenciones de todos los médicos'),
-			permiso('jefatura', 'imprimirOtros', 'Imprimir historias y recetas de cualquier médico'),
-			permiso('jefatura', 'estOtros', 'Ver estadísticas de todos los médicos'),
-			permiso('jefatura', 'hisOtros', 'Ver e imprimir el registro diario (HIS) de cualquier médico')),
 		h('div', { class: 'tarjeta' }, h('h3', null, 'Seguridad'), h('label', null, 'Cerrar sesión sin uso tras', bloqueo)),
 		h('button', { class: 'primario', onclick: async () => { await A.guardar('config', cfg); S.config = cfg; S.rol = rolDe(S.usuario); await recargarDatos(); estado.textContent = 'Configuración guardada.'; } }, 'Guardar'),
 		estado));
