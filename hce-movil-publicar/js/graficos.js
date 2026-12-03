@@ -2,7 +2,8 @@
 // Tipos: barras (horizontales), columnas, linea, torta (dona), grupos y apiladas (varias series).
 
 export const COLORES = ['#1d4e89', '#2f9e8f', '#e0a43a', '#c0504d', '#7b5ea7', '#4f8fd6', '#8a9a5b', '#d97a3c', '#5b6b7a', '#b5487a', '#3c7d3a', '#9c6b30'];
-export const NOMBRE_TIPO = { barras: 'Barras', columnas: 'Columnas', linea: 'Línea', torta: 'Dona', grupos: 'Agrupado', apiladas: 'Apilado', mapa: 'Mapa' };
+export const NOMBRE_TIPO = { barras: 'Barras', columnas: 'Columnas', linea: 'Línea', torta: 'Dona', grupos: 'Agrupado', apiladas: 'Apilado', mapa: 'Mapa',
+	barras3d: 'Barras 3D', columnas3d: 'Columnas 3D', torta3d: 'Dona 3D', grupos3d: 'Agrupado 3D', apiladas3d: 'Apilado 3D' };
 
 const FUENTE = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 const TINTA = '#1b2430', GRIS = '#5f6b7a', REJILLA = '#e6eaf0', FONDO_BARRA = '#eef2f7';
@@ -47,7 +48,9 @@ export function tiene(g) {
 // Dibuja el gráfico en un lienzo nuevo. ancho en píxeles CSS; escala para nitidez.
 export function dibujar(g, ancho = 600, escala = 2) {
 	if (g.mapa) return mapaCalor(g, ancho, escala);
-	const tipo = g.tipo || 'barras';
+	// Las variantes 3D usan el mismo trazado con profundidad
+	const en3d = /3d$/.test(g.tipo || '');
+	const tipo = (g.tipo || 'barras').replace(/3d$/, '');
 	const multi = !!g.series;
 	const titulo = g.titulo ? 30 : 6, margen = 14;
 	let datos = multi ? g.datos : g.datos.filter(d => tipo === 'linea' || tipo === 'columnas' ? true : d[1] > 0);
@@ -64,6 +67,7 @@ export function dibujar(g, ancho = 600, escala = 2) {
 	c.style.aspectRatio = `${ancho} / ${alto}`;
 	const ctx = c.getContext('2d');
 	ctx.scale(escala, escala);
+	ctx.__3d = en3d;
 	ctx.fillStyle = '#fff';
 	ctx.fillRect(0, 0, ancho, alto);
 	ctx.textBaseline = 'middle';
@@ -84,7 +88,7 @@ export function dibujar(g, ancho = 600, escala = 2) {
 		dibujarLeyenda(ctx, g.series, zona.x, zona.y + 8, zona.w);
 		zona.y += leyenda; zona.h -= leyenda;
 	}
-	if (tipo === 'torta') dona(ctx, datos, zona, g);
+	if (tipo === 'torta') (en3d ? dona3d : dona)(ctx, datos, zona, g);
 	else if (tipo === 'barras') barras(ctx, datos, zona, g);
 	else if (tipo === 'linea' && !multi) linea(ctx, datos, zona, g);
 	else columnas(ctx, datos, zona, g, tipo);
@@ -103,6 +107,90 @@ function dibujarLeyenda(ctx, series, x, y, w) {
 		ctx.fillStyle = TINTA;
 		ctx.fillText(t, cx + 17, y);
 		cx += ancho;
+	});
+}
+
+// Color más claro (f > 0) u oscuro (f < 0)
+function matiz(color, f) {
+	const m = /^#(..)(..)(..)$/.exec(color);
+	if (!m) return color;
+	return '#' + m.slice(1).map(x => { const v = parseInt(x, 16); return Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)).toString(16).padStart(2, '0'); }).join('');
+}
+
+// Prisma 3D: frente con el color actual, tapa más clara y costado más oscuro. sinTapa: tramo intermedio de una pila.
+function prisma(ctx, x, y, w, h, d, sinTapa) {
+	const color = ctx.fillStyle;
+	ctx.fillRect(x, y, w, h);
+	ctx.fillStyle = matiz(color, -0.3);
+	ctx.beginPath(); ctx.moveTo(x + w, y); ctx.lineTo(x + w + d, y - d); ctx.lineTo(x + w + d, y + h - d); ctx.lineTo(x + w, y + h); ctx.closePath(); ctx.fill();
+	if (!sinTapa) {
+		ctx.fillStyle = matiz(color, 0.3);
+		ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + d, y - d); ctx.lineTo(x + w + d, y - d); ctx.lineTo(x + w, y); ctx.closePath(); ctx.fill();
+	}
+	ctx.fillStyle = color;
+}
+
+// Dona 3D: elipse con espesor; primero las paredes del frente, luego la cara superior y el hueco
+function dona3d(ctx, datos, z, g) {
+	const total = datos.reduce((a, d) => a + d[1], 0);
+	const r = Math.min(110, z.w * 0.24), ry = r * 0.55, t = r * 0.2, ri = 0.55;
+	const cx = z.x + r + 6, cy = z.y + Math.max(ry + 14, Math.min(z.h / 2 - t / 2, datos.length * 12 + 10));
+	const colorDe = (d, i) => (g.colorDe && g.colorDe(d[0])) || COLORES[i % COLORES.length];
+	const tramos = [];
+	let ang = -Math.PI / 2;
+	datos.forEach((d, i) => { const a = 2 * Math.PI * d[1] / total; tramos.push([ang, ang + a, colorDe(d, i)]); ang += a; });
+	const banda = (rx, rr, a1, a2, color) => {
+		ctx.beginPath();
+		ctx.ellipse(cx, cy + t, rx, rr, 0, a1, a2);
+		ctx.ellipse(cx, cy, rx, rr, 0, a2, a1, true);
+		ctx.closePath();
+		ctx.fillStyle = color; ctx.fill();
+	};
+	// Pared exterior: solo la mitad del frente (ángulos de 0 a π)
+	for (const [a1, a2, color] of tramos)
+		for (let k = -1; k <= 1; k++) {
+			const b1 = Math.max(a1, k * 2 * Math.PI), b2 = Math.min(a2, k * 2 * Math.PI + Math.PI);
+			if (b2 > b1) banda(r, ry, b1, b2, matiz(color, -0.3));
+		}
+	// Cara superior
+	for (const [a1, a2, color] of tramos) {
+		ctx.beginPath(); ctx.moveTo(cx, cy); ctx.ellipse(cx, cy, r, ry, 0, a1, a2); ctx.closePath();
+		ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1; ctx.stroke();
+	}
+	// Hueco y su pared del fondo (ángulos de π a 2π)
+	ctx.save();
+	ctx.beginPath(); ctx.ellipse(cx, cy, r * ri, ry * ri, 0, 0, 2 * Math.PI); ctx.clip();
+	ctx.fillStyle = '#fff'; ctx.fillRect(cx - r, cy - ry, 2 * r, 2 * ry + t);
+	for (const [a1, a2, color] of tramos)
+		for (let k = -1; k <= 1; k++) {
+			const b1 = Math.max(a1, k * 2 * Math.PI + Math.PI), b2 = Math.min(a2, (k + 1) * 2 * Math.PI);
+			if (b2 > b1) banda(r * ri, ry * ri, b1, b2, matiz(color, -0.45));
+		}
+	ctx.restore();
+	ctx.textAlign = 'center';
+	ctx.fillStyle = TINTA;
+	ctx.font = `700 16px ${FUENTE}`;
+	ctx.fillText(num(total), cx, cy + 1);
+	ctx.textAlign = 'left';
+	leyendaDona(ctx, datos, z, g, cx + r + 24, cy + t / 2, total);
+}
+
+function leyendaDona(ctx, datos, z, g, lx, cy, total) {
+	ctx.font = `12px ${FUENTE}`;
+	const y0 = cy - (datos.length * 24) / 2 + 12, maxRot = z.x + z.w - lx - 96;
+	datos.forEach((d, i) => {
+		const y = y0 + i * 24;
+		ctx.fillStyle = (g.colorDe && g.colorDe(d[0])) || COLORES[i % COLORES.length];
+		rect(ctx, lx, y - 6, 12, 12, 3);
+		ctx.fillStyle = TINTA;
+		texto(ctx, d[0], lx + 18, y, maxRot);
+		ctx.textAlign = 'right';
+		ctx.font = `600 12px ${FUENTE}`;
+		ctx.fillText(num(d[1]), z.x + z.w - 46, y);
+		ctx.font = `12px ${FUENTE}`;
+		ctx.fillStyle = GRIS;
+		ctx.fillText(`${Math.round(100 * d[1] / total)} %`, z.x + z.w, y);
+		ctx.textAlign = 'left';
 	});
 }
 
@@ -169,7 +257,7 @@ function barras(ctx, datos, z, g) {
 		rect(ctx, x0, y - 9, anchoBarra, 18, 5);
 		const w = Math.max(4, anchoBarra * d[1] / max);
 		ctx.fillStyle = (g.colorDe && g.colorDe(d[0])) || (g.colores ? COLORES[i % COLORES.length] : COLORES[0]);
-		rect(ctx, x0, y - 9, w, 18, 5);
+		if (ctx.__3d) prisma(ctx, x0, y - 6, w - 6, 14, 6); else rect(ctx, x0, y - 9, w, 18, 5);
 		ctx.fillStyle = TINTA;
 		ctx.font = `600 12px ${FUENTE}`;
 		ctx.fillText(num(d[1]), x0 + anchoBarra + 6, y);
@@ -243,14 +331,20 @@ function columnas(ctx, datos, z, g, tipo) {
 			ctx.fillStyle = multi ? (g.series[s].color || COLORES[s % COLORES.length]) : ((g.colorDe && g.colorDe(d[0])) || (g.colores ? COLORES[i % COLORES.length] : COLORES[0]));
 			const alto = e.alto(v);
 			if (apiladas) {
-				if (v > 0) rect(ctx, gx, e.y0 + e.h - acumulado - alto, anchoGrupo, alto, s === series - 1 ? 4 : 0);
+				if (v > 0) {
+					if (ctx.__3d) prisma(ctx, gx, e.y0 + e.h - acumulado - alto, anchoGrupo * 0.8, alto, Math.min(12, anchoGrupo * 0.2), s < series - 1);
+					else rect(ctx, gx, e.y0 + e.h - acumulado - alto, anchoGrupo, alto, s === series - 1 ? 4 : 0);
+				}
 				acumulado += alto;
 			} else {
 				const w = anchoGrupo / series;
-				if (v > 0) rect(ctx, gx + w * s, e.y0 + e.h - alto, Math.max(1, w - 1), alto, Math.min(4, w / 3));
+				if (v > 0) {
+					if (ctx.__3d) prisma(ctx, gx + w * s, e.y0 + e.h - alto, Math.max(1, w * 0.78), alto, Math.min(10, w * 0.22));
+					else rect(ctx, gx + w * s, e.y0 + e.h - alto, Math.max(1, w - 1), alto, Math.min(4, w / 3));
+				}
 				if (conValor && multi && series <= 3 && v > 0 && w >= 18) {
 					ctx.fillStyle = TINTA; ctx.font = `600 10px ${FUENTE}`; ctx.textAlign = 'center';
-					ctx.fillText(num(v), gx + w * s + w / 2, e.y0 + e.h - alto - 8);
+					ctx.fillText(num(v), gx + w * s + w / 2 + (ctx.__3d ? 4 : 0), e.y0 + e.h - alto - 8 - (ctx.__3d ? 10 : 0));
 					ctx.textAlign = 'left';
 				}
 			}
@@ -258,7 +352,7 @@ function columnas(ctx, datos, z, g, tipo) {
 		const total = valores[i].reduce((a, b) => a + b, 0);
 		if (conValor && total > 0 && (apiladas || series === 1)) {
 			ctx.fillStyle = TINTA; ctx.font = `600 10px ${FUENTE}`; ctx.textAlign = 'center';
-			ctx.fillText(num(total), gx + anchoGrupo / 2, e.y0 + e.h - e.alto(total) - 8);
+			ctx.fillText(num(total), gx + anchoGrupo / 2, e.y0 + e.h - e.alto(total) - 8 - (ctx.__3d ? 12 : 0));
 			ctx.textAlign = 'left';
 		}
 	});

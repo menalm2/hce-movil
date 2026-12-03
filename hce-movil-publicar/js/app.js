@@ -8,7 +8,7 @@ import {
 import * as P from './pdf.js';
 import * as R from './reportes.js';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
@@ -56,11 +56,13 @@ async function cargarConfig() {
 
 function rolDe(u) { return S.config.roles[u.id] || (u.admin ? 'admin' : 'medico'); }
 function puede(permiso) { return S.rol === 'admin' || !!S.config.permisos[S.rol]?.[permiso]; }
-function esMia(c) { return (c.u != null && c.u === S.usuario.id) || (c.u == null && c.uc && c.uc === S.usuario.codigo); }
+// Como HCE: el código del profesional se compara sin espacios ni ceros a la izquierda
+export const mismoCodigo = (a, b) => { const n = x => String(x ?? '').trim().replace(/^0+/, ''); return n(a) !== '' && n(a) === n(b); };
+function esMia(c) { return (c.u != null && c.u === S.usuario.id) || (c.u == null && mismoCodigo(c.uc, S.usuario.codigo)); }
 function puedeImprimir(c) { return puede('imprimirOtros') || esMia(c); }
 
 function usuarioDe(id, codigo) {
-	return S.usuarios.find(u => u.id === id) || (codigo ? S.usuarios.find(u => u.codigo === codigo) : null);
+	return S.usuarios.find(u => u.id === id) || (codigo ? S.usuarios.find(u => mismoCodigo(u.codigo, codigo)) : null);
 }
 function nombreMedico(c) {
 	const u = usuarioDe(c.u, c.uc);
@@ -282,7 +284,7 @@ async function recargarDatos() {
 	if (S.soloMias) {
 		// Sin permiso para ver a otros: solo sus atenciones y los pacientes que atendió
 		const yo = S.usuario;
-		S.est = S.est.filter(r => (r[4] != null && r[4] === yo.id) || (r[4] == null && r[5] && r[5] === yo.codigo));
+		S.est = S.est.filter(r => (r[4] != null && r[4] === yo.id) || (r[4] == null && mismoCodigo(r[5], yo.codigo)));
 		const cuenta = new Map();
 		for (const r of S.est) { const x = cuenta.get(r[1]) || { n: 0, ult: '' }; x.n++; if (r[2] > x.ult) x.ult = r[2]; cuenta.set(r[1], x); }
 		S.indice = S.indice.filter(p => cuenta.has(p.id)).map(p => ({ ...p, ...cuenta.get(p.id) }));
@@ -468,7 +470,10 @@ function entregarArchivo(blob, nombre, titulo) {
 	const compartir = navigator.canShare && navigator.canShare({ files: [archivo] });
 	const hoja = h('div', { class: 'hoja' }, h('div', { class: 'panel' },
 		h('h3', null, titulo), h('p', { class: 'nota' }, nombre),
-		compartir ? h('button', { class: 'primario', onclick: async () => { try { await navigator.share({ files: [archivo], title: titulo }); } catch { /* cancelado */ } } }, 'Compartir (WhatsApp, correo, imprimir…)') : null,
+		// WhatsApp: el archivo va adjunto; en la lista de Compartir se toca WhatsApp y se elige el chat
+		compartir ? h('button', { class: 'primario whatsapp', onclick: async () => { try { await navigator.share({ files: [archivo] }); } catch { /* cancelado */ } } }, 'Enviar por WhatsApp') : null,
+		compartir ? h('p', { class: 'nota' }, 'En la lista que aparece, toque WhatsApp y elija el chat.') : null,
+		compartir ? h('button', { class: 'secundario', onclick: async () => { try { await navigator.share({ files: [archivo], title: titulo }); } catch { /* cancelado */ } } }, 'Compartir de otra forma (correo, imprimir…)') : null,
 		h('a', { class: 'boton secundario', href: enlace, download: nombre, target: '_blank', rel: 'noopener' }, blob.type === 'image/png' ? 'Abrir / descargar imagen' : 'Abrir / descargar PDF'),
 		h('button', { class: 'enlace', onclick: () => hoja.remove() }, 'Cerrar')));
 	document.body.append(hoja);

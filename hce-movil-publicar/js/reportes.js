@@ -438,7 +438,7 @@ const CALCULOS = {
 		const total = lista.length;
 		return {
 			resumen: [['Atenciones', total], ['Grupos distintos', m.length], ['Grupo principal', m[0] ? `${m[0][0]} (${pct(m[0][1], total)})` : '—']],
-			graficos: [{ titulo: 'Atenciones por grupo de diagnóstico', tipo: 'barras', datos: m, porcentaje: true, colores: true, tipos: ['barras', 'torta', 'columnas'] }],
+			graficos: [{ titulo: 'Atenciones por grupo de diagnóstico', tipo: 'barras', datos: m, porcentaje: true, colores: true, tipos: ['barras', 'torta', 'columnas', 'barras3d', 'columnas3d', 'torta3d'] }],
 			tablas: [{ titulo: 'Grupos CIE-10', cab: ['Grupo', 'Atenciones', '% de atenciones'], filas: m.map(([k, n]) => [k, numero(n), pct(n, total)]), derecha: [1, 2] }],
 			nota: 'Una atención cuenta una vez por grupo aunque tenga varios diagnósticos del mismo grupo.',
 		};
@@ -521,9 +521,9 @@ function mostrar(salida, rep) {
 function tiposDe(g) {
 	if (g.mapa) return ['mapa'];
 	if (g.tipos) return g.tipos;
-	if (g.series) return ['grupos', 'apiladas'];
-	if (g.temporal) return ['linea', 'columnas', 'barras'];
-	return ['barras', 'columnas', 'torta'];
+	if (g.series) return ['grupos', 'apiladas', 'grupos3d', 'apiladas3d'];
+	if (g.temporal) return ['linea', 'columnas', 'barras', 'columnas3d'];
+	return ['barras', 'columnas', 'torta', 'barras3d', 'columnas3d', 'torta3d'];
 }
 
 function tarjetaGrafico(g, rep) {
@@ -701,7 +701,13 @@ export function reportePdf(rep, ctx) {
 
 // ---------- Profesionales ----------
 
-export function claveMedico(r) { return r[4] != null ? 'i' + r[4] : 'c' + r[5]; }
+// Un mismo profesional en una sola clave: por id o, en atenciones sin id, por su código (sin ceros a la izquierda)
+export function claveMedico(r) {
+	if (r[4] != null) return 'i' + r[4];
+	const n = String(r[5] ?? '').trim().replace(/^0+/, '');
+	const u = n && api.S.usuarios.find(x => String(x.codigo ?? '').trim().replace(/^0+/, '') === n);
+	return u ? 'i' + u.id : 'c' + n;
+}
 function claveUsuario() { return 'i' + api.S.usuario.id; }
 
 function medicosEnDatos() {

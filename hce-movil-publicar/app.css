@@ -137,6 +137,7 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .grafico-cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin-bottom: 6px; }
 .tabla td.der, .tabla th.der { text-align: right; white-space: nowrap; }
 .grupo-reportes { margin: 14px 2px 4px; font-size: .95rem; color: var(--gris); text-transform: uppercase; letter-spacing: .03em; }
+.primario.whatsapp { background: #1f9e55; border-color: #1f9e55; }
 .tipos-grafico { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip.mini { min-height: 30px; padding: 3px 10px; font-size: .8rem; }
 .chip.activo { background: var(--azul); color: #fff; border-color: var(--azul); }
