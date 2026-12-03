@@ -9,6 +9,8 @@ App web instalable (Android y iPhone) para consultar sin Internet los pacientes,
 3. En HCE Móvil: **Importar**, se elige el archivo y se escribe su clave.
 4. Ingreso con el mismo usuario y clave de HCE. Los usuarios deshabilitados no aparecen.
 
+**De quién se exporta:** un usuario que no es administrador exporta solo sus atenciones y los pacientes que atendió; en ese celular solo puede ingresar él. El administrador (por ejemplo, la secretaria de jefatura con cuenta de administrador) puede marcar «Atenciones de todos los médicos».
+
 Los datos quedan solo en el celular (IndexedDB), cifrados con una llave propia del dispositivo que no se puede exportar. La sesión se cierra tras unos minutos sin uso (configurable).
 
 ## Roles (Más → Configuración, solo el administrador)
@@ -17,7 +19,11 @@ Los datos quedan solo en el celular (IndexedDB), cifrados con una llave propia d
 |---|---|
 | Administrador | Todo. Lo toman los administradores de HCE. |
 | Jefatura | Imprime historias, recetas y HIS de cualquier médico, y ve todas las estadísticas. |
-| Médico | Ve todo, pero imprime solo sus propias atenciones y su propio HIS. Ve las estadísticas del servicio. |
+| Médico | Ve solo sus atenciones y sus pacientes, aunque el archivo traiga las de todos (se puede cambiar en Configuración). Imprime solo lo suyo. |
+
+## Reportes
+
+Producción, HIS diario, diagnósticos más frecuentes, diagnósticos por grupo CIE-10, atenciones, edad y sexo, financiador y procedencia, comparativo mensual, pacientes nuevos y recurrentes, febriles, medicamentos, horas pico, retornos antes de 72 h y notificables. Cada gráfico se puede ver en barras, columnas, línea o dona y compartir como imagen. Cada reporte sale en PDF, impreso, para Excel (CSV) o como texto para WhatsApp.
 
 Cada PDF generado queda anotado en el **Registro de impresiones** del celular.
 
@@ -25,12 +31,9 @@ Cada PDF generado queda anotado en el **Registro de impresiones** del celular.
 
 La app debe abrirse una vez desde una dirección **https** para poder instalarse. En esa dirección solo vive el programa, nunca los datos.
 
-1. Crear en GitHub un repositorio **público** nuevo, por ejemplo `hce-movil`. No usar el repositorio de HCE.
-2. Subir el contenido de esta carpeta (`index.html`, `app.css`, `manifest.webmanifest`, `sw.js`, `js/`, `vendor/`, `iconos/`). La carpeta `herramientas/` no hace falta.
-3. En el repositorio: Settings → Pages → Source: *Deploy from a branch* → rama `main`, carpeta `/ (root)`.
-4. La dirección queda como `https://USUARIO.github.io/hce-movil/`. Esa es la que se abre en cada celular para instalar.
+Repositorio público `menalm2/hce-movil` (aparte del de HCE). El programa vive en su carpeta `hce-movil-publicar/`; dirección: `https://menalm2.github.io/hce-movil/hce-movil-publicar/`.
 
-Para publicar una mejora, subir los archivos cambiados y **cambiar `VERSION` en `sw.js`**. Los celulares muestran «Hay una versión nueva» la próxima vez que abren la app con Internet.
+Para publicar una mejora: **cambiar `VERSION` en `sw.js`** y ejecutar `PUBLICAR_HCE_MOVIL.cmd` (raíz de HCE). Copia esta carpeta sin `herramientas/` a `D:\Programas\CSharp\hce-movil-repo\hce-movil-publicar` y la sube; si pide iniciar sesión en GitHub, muestra un código para escribir en github.com/login/device. Los celulares muestran «Hay una versión nueva» la próxima vez que abren la app con Internet.
 
 ## Instalar en el celular
 

@@ -127,3 +127,45 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 	.filtros .ancho { grid-column: auto; }
 	.acciones { flex-direction: row; }
 }
+
+/* Reportes */
+.izquierda { text-align: left; width: auto; padding-left: 0; }
+.barra-acciones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.barra-acciones:empty { display: none; }
+.reporte { display: flex; flex-direction: column; gap: 10px; }
+.cifras { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.grafico-cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin-bottom: 6px; }
+.tabla td.der, .tabla th.der { text-align: right; white-space: nowrap; }
+.tipos-grafico { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip.mini { min-height: 30px; padding: 3px 10px; font-size: .8rem; }
+.chip.activo { background: var(--azul); color: #fff; border-color: var(--azul); }
+.grafico-cabecera h3 { margin: 0; }
+.lienzo canvas { display: block; width: 100%; height: auto; border-radius: 6px; }
+.grafico > .chip { margin-top: 8px; }
+.desplazable { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tabla table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+.tabla th { background: var(--azul); color: #fff; text-align: left; padding: 6px; white-space: nowrap; }
+.tabla td { border-bottom: 1px solid var(--borde); padding: 6px; vertical-align: top; white-space: pre-line; }
+.tabla .der { text-align: right; }
+#impresion { display: none; }
+
+@media print {
+	@page { size: A4 portrait; margin: 12mm; }
+	body.imprimiendo > *:not(#impresion) { display: none !important; }
+	body.imprimiendo #impresion { display: block; color: #000; font-size: 10pt; }
+	#impresion .imp-cab { text-align: center; margin-bottom: 8px; }
+	#impresion .imp-cab b { display: block; text-align: left; font-size: 9pt; }
+	#impresion h1 { font-size: 15pt; margin: 4px 0; }
+	#impresion .imp-cab p { margin: 2px 0; }
+	#impresion .imp-resumen { border-collapse: collapse; margin: 6px 0 10px; }
+	#impresion .imp-resumen td { padding: 2px 12px 2px 0; }
+	#impresion .imp-grafico { display: block; width: 100%; max-width: 170mm; margin: 6px 0 10px; break-inside: avoid; }
+	#impresion .tarjeta { border: 0; padding: 0; margin: 0 0 10px; }
+	#impresion h3 { color: #1d4e89; font-size: 11pt; margin: 8px 0 4px; }
+	#impresion table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+	#impresion th { background: #1d4e89 !important; color: #fff !important; padding: 3px; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+	#impresion td { border: 1px solid #bbb; padding: 3px; vertical-align: top; white-space: pre-line; }
+	#impresion .der { text-align: right; }
+	#impresion .imp-nota { font-size: 8pt; color: #444; }
+	#impresion .desplazable { overflow: visible; }
+}

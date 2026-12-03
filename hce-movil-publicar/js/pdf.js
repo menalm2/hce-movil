@@ -1,7 +1,10 @@
 // Documentos PDF: historia clínica, receta, registro diario (HIS) y estadística.
-import { fechaCorta, fechaHora, edadTexto, turnoDe, TURNO_CORTO, TIPOS, FINANCIADOR, DESTINO, TIPO_DOC, prioridadTexto, sexoTexto, sumarDias, TURNOS, numero } from './util.js';
+import { fechaCorta, fechaHora, edadTexto, TIPOS, FINANCIADOR, DESTINO, TIPO_DOC, prioridadTexto, sexoTexto, sumarDias } from './util.js';
 
 const AZUL = [29, 78, 137];
+
+// Los textos de HCE traen saltos de línea de Windows (\r\n): el \r suelto hace que el PDF encime las líneas
+export const limpio = t => String(t ?? '').replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
 
 function nuevo(apaisado = false) {
 	const { jsPDF } = window.jspdf;
@@ -67,7 +70,7 @@ function campo(doc, y, rotulo, texto, x = 10) {
 	const r = rotulo ? rotulo + ': ' : '';
 	const ar = doc.getTextWidth(r);
 	doc.setFont('helvetica', 'normal');
-	const lineas = doc.splitTextToSize(String(texto), ancho - ar);
+	const lineas = doc.splitTextToSize(limpio(texto), ancho - ar);
 	for (let i = 0; i < lineas.length; i++) {
 		y = salto(doc, y, 5);
 		if (i === 0 && r) { doc.setFont('helvetica', 'bold'); doc.text(r, x, y); doc.setFont('helvetica', 'normal'); }
@@ -170,11 +173,11 @@ export function recetaPdf(p, c, ctx) {
 			startY: y + 1, margin: { left: x, right: doc.internal.pageSize.getWidth() - x - ancho }, tableWidth: ancho, theme: 'grid',
 			styles: { fontSize: 7.8, cellPadding: 1, overflow: 'linebreak' }, headStyles: { fillColor: AZUL, fontSize: 7.8 },
 			head: [['N°', 'Medicamento / insumo', 'Cant.', 'Vía', 'Indicaciones']],
-			body: items.map((i, k) => [k + 1, i[0] + ({ P: ' [psicotrópico]', E: ' [estupefaciente]' }[(i[5] || '').trim().toUpperCase()] || ''), i[1] ?? '', i[2], [i[3], i[4]].filter(Boolean).join(' · ')]),
+			body: items.map(i => i.map(v => typeof v === 'string' ? limpio(v) : v)).map((i, k) => [k + 1, i[0] + ({ P: ' [psicotrópico]', E: ' [estupefaciente]' }[(i[5] || '').trim().toUpperCase()] || ''), i[1] ?? '', i[2], [i[3], i[4]].filter(Boolean).join(' · ')]),
 			columnStyles: { 0: { cellWidth: 7 }, 2: { cellWidth: 10, halign: 'center' }, 3: { cellWidth: 12 } },
 		});
 		y = doc.lastAutoTable.finalY + 4;
-		if (c.rec.notas) { doc.setFontSize(8); doc.text(doc.splitTextToSize('Notas: ' + c.rec.notas, ancho).slice(0, 6), x, y); }
+		if (c.rec.notas) { doc.setFontSize(8); doc.text(doc.splitTextToSize('Notas: ' + limpio(c.rec.notas), ancho).slice(0, 6), x, y); }
 		doc.setFontSize(8);
 		doc.line(x + 75, 182, x + ancho - 4, 182);
 		doc.text(`Prof: ${ctx.medico(c)}`, x + 75 + (ancho - 79) / 2, 186, { align: 'center', maxWidth: ancho - 79 });
@@ -187,63 +190,4 @@ export function recetaPdf(p, c, ctx) {
 	}
 	pie(doc, ctx);
 	return doc;
-}
-
-// Registro diario de atenciones del profesional (formato de consulta, no reemplaza al HIS oficial)
-export function hisPdf(filas, filtro, ctx) {
-	const doc = nuevo(true);
-	let y = encabezado(doc, ctx, 'REGISTRO DIARIO DE ATENCIONES (HIS)',
-		[`${filtro.medico} · ${fechaCorta(filtro.fecha)} · ${TURNOS[filtro.turno]}`, `${filas.length} atenciones`]);
-	doc.autoTable({
-		startY: y, theme: 'grid', margin: { left: 8, right: 8, bottom: 14 },
-		styles: { fontSize: 7.5, cellPadding: 1.1, overflow: 'linebreak', valign: 'top' }, headStyles: { fillColor: AZUL, fontSize: 7.5 },
-		head: [['N°', 'Hora', 'Turno', 'HC', 'Documento', 'Apellidos y nombres', 'Sexo', 'Edad', 'Servicio', 'Fin.', 'Diagnósticos (CIE-10 · tipo)']],
-		body: filas.map((r, i) => [i + 1, r.h, TURNO_CORTO[turnoDe(r.h)], r.p?.hc ?? '', r.p?.doc ?? '', r.p ? `${r.p.ap} ${r.p.no}` : '', r.p?.sx ?? '', r.p ? edadTexto(r.p.nac, r.f) : '', TIPOS[r.tipo] || '', FINANCIADOR[r.fin] || '', r.dxTexto]),
-		columnStyles: { 0: { cellWidth: 7 }, 1: { cellWidth: 11 }, 2: { cellWidth: 13 }, 3: { cellWidth: 14 }, 4: { cellWidth: 18 }, 5: { cellWidth: 48 }, 6: { cellWidth: 9 }, 7: { cellWidth: 17 }, 8: { cellWidth: 22 }, 9: { cellWidth: 14 } },
-	});
-	pie(doc, ctx);
-	return doc;
-}
-
-export function estadisticaPdf(r, filtro, ctx) {
-	const doc = nuevo();
-	let y = encabezado(doc, ctx, 'ESTADÍSTICA DE ATENCIONES',
-		[`${fechaCorta(filtro.desde)} al ${fechaCorta(filtro.hasta)} · ${filtro.medico} · ${TURNOS[filtro.turno]}`, filtro.servicio]);
-	const tabla = (titulo, cab, filas, opciones = {}) => {
-		y = seccion(doc, y + 2, titulo);
-		doc.autoTable({ startY: y, theme: 'striped', margin: { left: 10, right: 10, bottom: 14 }, styles: { fontSize: 8.5, cellPadding: 1.2 }, headStyles: { fillColor: AZUL }, head: [cab], body: filas, ...opciones });
-		y = doc.lastAutoTable.finalY + 3;
-	};
-	tabla('Resumen', ['Indicador', 'Total'], [
-		['Atenciones', numero(r.total)], ['Pacientes distintos', numero(r.pacientes)], ['Pacientes nuevos (primera atención en el período)', numero(r.nuevos)],
-		['Pacientes que ya se habían atendido antes', numero(r.recurrentes)], ['Febriles (T° de 38 °C a más)', numero(r.febriles38)], ['   de ellos con T° de 39 °C a más', numero(r.febriles39)],
-	], { columnStyles: { 1: { halign: 'right', cellWidth: 30 } } });
-	if (r.diagnosticos.length) {
-		tabla('Diagnósticos más frecuentes', ['N°', 'CIE-10', 'Diagnóstico', 'Frecuencia'], r.diagnosticos.map((d, i) => [i + 1, d.cie, d.desc, numero(d.n)]),
-			{ columnStyles: { 0: { cellWidth: 9 }, 1: { cellWidth: 18 }, 3: { halign: 'right', cellWidth: 22 } } });
-		y = barras(doc, y, r.diagnosticos.map(d => [d.cie, d.n]));
-	}
-	if (r.porMedico.length > 1) tabla('Atenciones por profesional', ['Profesional', 'Atenciones'], r.porMedico.map(m => [m.nombre, numero(m.n)]), { columnStyles: { 1: { halign: 'right', cellWidth: 26 } } });
-	tabla('Por turno', ['Turno', 'Atenciones'], r.porTurno.map(t => [t.nombre, numero(t.n)]), { columnStyles: { 1: { halign: 'right', cellWidth: 26 } } });
-	tabla('Por servicio', ['Servicio', 'Atenciones'], r.porTipo.map(t => [t.nombre, numero(t.n)]), { columnStyles: { 1: { halign: 'right', cellWidth: 26 } } });
-	tabla('Por prioridad', ['Prioridad', 'Atenciones'], r.porPrioridad.map(t => [t.nombre, numero(t.n)]), { columnStyles: { 1: { halign: 'right', cellWidth: 26 } } });
-	if (r.porSemana.length) tabla('Por semana epidemiológica', ['Semana', 'Del', 'Al', 'Atenciones'], r.porSemana.map(s => [s.nombre, fechaCorta(s.desde), fechaCorta(s.hasta), numero(s.n)]), { columnStyles: { 3: { halign: 'right', cellWidth: 26 } } });
-	pie(doc, ctx);
-	return doc;
-}
-
-function barras(doc, y, datos) {
-	const alto = 6 * datos.length + 6;
-	y = salto(doc, y, alto);
-	const max = Math.max(1, ...datos.map(d => d[1]));
-	const x0 = 32, ancho = doc.internal.pageSize.getWidth() - x0 - 26;
-	doc.setFontSize(8);
-	datos.forEach(([r, n], i) => {
-		const yy = y + 2 + i * 6;
-		doc.text(r, 10, yy + 3.6);
-		doc.setFillColor(...AZUL);
-		doc.rect(x0, yy, Math.max(0.5, ancho * n / max), 4.5, 'F');
-		doc.text(numero(n), x0 + ancho * n / max + 2, yy + 3.6);
-	});
-	return y + alto;
 }

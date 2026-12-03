@@ -6,15 +6,16 @@ import {
 	FINANCIADOR, DESTINO, TIPO_DOC, prioridadTexto, sexoTexto, nombreUsuario, semanaEpi, sumarDias, mb, numero,
 } from './util.js';
 import * as P from './pdf.js';
+import * as R from './reportes.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.2.0';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
 	roles: {},
 	permisos: {
-		medico: { imprimirOtros: false, estOtros: true, hisOtros: false },
-		jefatura: { imprimirOtros: true, estOtros: true, hisOtros: true },
+		medico: { verOtros: false, imprimirOtros: false, estOtros: true, hisOtros: false },
+		jefatura: { verOtros: true, imprimirOtros: true, estOtros: true, hisOtros: true },
 	},
 	bloqueoMin: 5,
 };
@@ -74,6 +75,7 @@ function revisarInactividad() {
 function cerrarSesion(mensaje) {
 	S.usuario = S.rol = null;
 	S.indice = S.porId = S.est = null;
+	R.reiniciar();
 	soltarUrls();
 	pantallaIngreso(mensaje);
 }
@@ -155,7 +157,7 @@ function pantallaImportar(volver) {
 }
 
 async function importar(archivo, clave, avance) {
-	let manif = null, indice = null, est = null, cie = null, medios = 0;
+	let manif = null, indice = null, est = null, cie = null, medios = 0, version = 2;
 	await leerArchivo(archivo, clave, async e => {
 		if (e.tipo === 1 && e.nombre === 'manifiesto.json') {
 			manif = e.json;
@@ -166,6 +168,7 @@ async function importar(archivo, clave, avance) {
 				const anterior = (await A.leerCifrado('est')) || { filas: [], cie: {} };
 				est = anterior.filas;
 				cie = anterior.cie;
+				version = anterior.version || 1;
 			} else {
 				await A.vaciarDatos();
 				indice = new Map();
@@ -193,10 +196,10 @@ async function importar(archivo, clave, avance) {
 	if (!manif) throw new ErrorArchivo('Archivo de HCE Móvil dañado.');
 	avance(1, 1, 'Guardando el índice…');
 	await A.guardarCifrado('indice', [...indice.values()]);
-	await A.guardarCifrado('est', { filas: est, cie });
+	await A.guardarCifrado('est', { filas: est, cie, version });
 	await A.guardar('estado', {
 		generado: manif.generado, tipo: manif.tipo, desde: manif.desde, establecimiento: manif.establecimiento,
-		exportadoPor: manif.exportadoPor, pc: manif.pc, config: manif.config || {}, importado: ahoraIso(),
+		exportadoPor: manif.exportadoPor, alcance: manif.alcance || 'todas', pc: manif.pc, config: manif.config || {}, importado: ahoraIso(),
 		pacientes: indice.size, consultas: est.length, medios: manif.medios,
 	});
 	try { await navigator.storage?.persist?.(); } catch { /* opcional */ }
@@ -205,18 +208,19 @@ async function importar(archivo, clave, avance) {
 
 function resumenPaciente(p) {
 	const ult = p.con.length ? p.con[p.con.length - 1].f : null;
-	return { id: p.id, hc: p.hc, td: p.td, doc: p.doc, ap: p.ap, no: p.no, nac: p.nac, sx: p.sx, foto: p.foto, n: p.con.length, ult, k: normalizar(`${p.ap} ${p.no}`) };
+	return { id: p.id, hc: p.hc, td: p.td, doc: p.doc, ap: p.ap, no: p.no, nac: p.nac, sx: p.sx, dis: p.dis || '', foto: p.foto, n: p.con.length, ult, k: normalizar(`${p.ap} ${p.no}`) };
 }
 
-// Fila compacta para estadística y HIS: [consulta, paciente, fecha, hora, usuario, cmp, tipo, prioridad, [[cie, tipo]], financiador, temperatura]
+// Fila compacta para los reportes: [consulta, paciente, fecha, hora, usuario, cmp, tipo, prioridad, [[cie, tipo]], financiador, temperatura, [medicamentos]]
 function filaEstadistica(p, c) {
 	let dx = (c.dx || []).filter(d => d[0]).map(d => [d[0], d[2] || '']);
 	if (!dx.length && c.ciea) dx = (c.ciea.toUpperCase().match(/[A-Z]\d{2}(\.\d{1,2})?/g) || []).map(x => [x, '']);
-	return [c.id, p.id, c.f, c.h || '', c.u ?? null, c.uc || '', c.tipo ?? null, c.pri ?? null, dx, c.fin ?? null, c.v?.t ?? null];
+	const meds = (c.rec?.items || []).map(i => (i[0] || '').trim()).filter(Boolean);
+	return [c.id, p.id, c.f, c.h || '', c.u ?? null, c.uc || '', c.tipo ?? null, c.pri ?? null, dx, c.fin ?? null, c.v?.t ?? null, meds];
 }
 
 function pantallaIngreso(mensaje) {
-	const lista = S.usuarios.filter(u => u.habilitado).sort((a, b) => nombreUsuario(a).localeCompare(nombreUsuario(b), 'es'));
+	const lista = S.usuarios.filter(u => u.habilitado && u.hash).sort((a, b) => nombreUsuario(a).localeCompare(nombreUsuario(b), 'es'));
 	const sel = h('select', null, h('option', { value: '' }, 'Elija su usuario…'), lista.map(u => h('option', { value: u.id }, `${nombreUsuario(u)}${u.codigo ? ' (' + u.codigo + ')' : ''}`)));
 	const recordado = localStorage.getItem('hce-ultimo-usuario');
 	if (recordado && lista.some(u => String(u.id) === recordado)) sel.value = recordado;
@@ -262,6 +266,17 @@ async function recargarDatos() {
 	const e = (await A.leerCifrado('est')) || { filas: [], cie: {} };
 	S.est = e.filas;
 	S.cie = e.cie;
+	S.estVersion = e.version || 1;
+	S.soloMias = !!S.usuario && !puede('verOtros');
+	if (S.soloMias) {
+		// Sin permiso para ver a otros: solo sus atenciones y los pacientes que atendió
+		const yo = S.usuario;
+		S.est = S.est.filter(r => (r[4] != null && r[4] === yo.id) || (r[4] == null && r[5] && r[5] === yo.codigo));
+		const cuenta = new Map();
+		for (const r of S.est) { const x = cuenta.get(r[1]) || { n: 0, ult: '' }; x.n++; if (r[2] > x.ult) x.ult = r[2]; cuenta.set(r[1], x); }
+		S.indice = S.indice.filter(p => cuenta.has(p.id)).map(p => ({ ...p, ...cuenta.get(p.id) }));
+		S.porId = new Map(S.indice.map(p => [p.id, p]));
+	}
 }
 
 // ---------- Pantalla principal ----------
@@ -271,10 +286,10 @@ function pantallaPrincipal(pestana, mensaje) {
 	_pestana = pestana;
 	const contenido = h('section', { class: 'contenido' });
 	const nav = h('nav', { class: 'pestanas' },
-		[['buscar', 'Buscar', '⌕'], ['est', 'Estadística', '▥'], ['his', 'HIS', '☰'], ['mas', 'Más', '⋯']].map(([id, t, ic]) =>
+		[['buscar', 'Buscar', '⌕'], ['reportes', 'Reportes', '▥'], ['mas', 'Más', '⋯']].map(([id, t, ic]) =>
 			h('button', { class: id === pestana ? 'activa' : '', onclick: () => pantallaPrincipal(id) }, h('span', { class: 'ic' }, ic), t)));
 	marco(cabecera(), mensaje ? h('div', { class: 'mensaje' }, mensaje) : null, contenido, nav);
-	({ buscar: vistaBuscar, est: vistaEstadistica, his: vistaHis, mas: vistaMas })[pestana](contenido);
+	({ buscar: vistaBuscar, reportes: R.vistaReportes, mas: vistaMas })[pestana](contenido);
 }
 
 function cabecera(volver) {
@@ -295,7 +310,7 @@ function vistaBuscar(c) {
 		_ultimaBusqueda = entrada.value;
 		vaciar(lista);
 		const q = normalizar(entrada.value);
-		if (q.length < 2) return poner(lista, h('p', { class: 'nota' }, `${numero(S.indice.length)} pacientes. Escriba al menos 2 letras o números.`));
+		if (q.length < 2) return poner(lista, h('p', { class: 'nota' }, `${numero(S.indice.length)} pacientes${S.soloMias ? ' atendidos por usted' : ''}. Escriba al menos 2 letras o números.`));
 		const r = buscarPacientes(q);
 		if (!r.length) return poner(lista, h('p', { class: 'nota' }, 'Sin resultados.'));
 		for (const p of r.slice(0, 60)) poner(lista, filaPaciente(p));
@@ -326,9 +341,10 @@ function filaPaciente(p) {
 
 // ---------- Paciente ----------
 
-async function pantallaPaciente(id) {
+async function pantallaPaciente(id, volverA = 'buscar') {
 	const p = await A.leerPaciente(id);
-	if (!p) return pantallaPrincipal('buscar', 'No se encontró el paciente.');
+	if (!p || (S.soloMias && !S.porId.has(p.id))) return pantallaPrincipal(volverA, 'No se encontró el paciente.');
+	if (S.soloMias) p.con = p.con.filter(esMia);
 	p.con.sort((x, y) => `${x.f || ''} ${x.h || ''}`.localeCompare(`${y.f || ''} ${y.h || ''}`) || x.id - y.id);
 	const consultas = [...p.con].reverse();
 	const mias = consultas.filter(puedeImprimir);
@@ -343,7 +359,7 @@ async function pantallaPaciente(id) {
 	const antecedentes = [['Familiares', a.fam], ['Cirugías', a.cir], ['Hábitos nocivos', a.hab], ['Tratamientos', a.tra], ['MAC', a.macs], ['Otros', a.obs]].filter(x => x[1]);
 	const botonHistoria = h('button', { class: 'primario', disabled: !mias.length, onclick: () => imprimirHistoria(p, mias.slice().reverse(), consultas.length) },
 		mias.length === consultas.length ? 'PDF de la historia completa' : `PDF de la historia (${mias.length} de ${consultas.length} atenciones, las suyas)`);
-	marco(cabecera(() => pantallaPrincipal('buscar')), h('section', { class: 'contenido' },
+	marco(cabecera(() => pantallaPrincipal(volverA)), h('section', { class: 'contenido' },
 		h('div', { class: 'tarjeta paciente' }, foto, h('div', null, h('h2', null, `${p.ap} ${p.no}`), h('dl', null, datos.filter(x => x[1]).map(([r, v]) => [h('dt', null, r), h('dd', null, v)])))),
 		a.ale ? h('div', { class: 'alerta' }, h('b', null, 'Alergias: '), a.ale) : null,
 		antecedentes.length ? h('details', { class: 'tarjeta' }, h('summary', null, 'Antecedentes'), h('dl', null, antecedentes.map(([r, v]) => [h('dt', null, r), h('dd', null, v)]))) : null,
@@ -433,15 +449,16 @@ async function registrar(tipo, detalle, medicos) {
 	await A.guardarCifrado('registro', lista.slice(-2000));
 }
 
-async function entregar(doc, nombre, titulo) {
-	const blob = doc.output('blob');
-	const archivo = new File([blob], nombre, { type: 'application/pdf' });
+function entregar(doc, nombre, titulo) { entregarArchivo(doc.output('blob'), nombre, titulo); }
+
+function entregarArchivo(blob, nombre, titulo) {
+	const archivo = new File([blob], nombre, { type: blob.type || 'application/pdf' });
 	const enlace = url(blob);
 	const compartir = navigator.canShare && navigator.canShare({ files: [archivo] });
 	const hoja = h('div', { class: 'hoja' }, h('div', { class: 'panel' },
 		h('h3', null, titulo), h('p', { class: 'nota' }, nombre),
 		compartir ? h('button', { class: 'primario', onclick: async () => { try { await navigator.share({ files: [archivo], title: titulo }); } catch { /* cancelado */ } } }, 'Compartir (WhatsApp, correo, imprimir…)') : null,
-		h('a', { class: 'boton secundario', href: enlace, download: nombre, target: '_blank', rel: 'noopener' }, 'Abrir / descargar PDF'),
+		h('a', { class: 'boton secundario', href: enlace, download: nombre, target: '_blank', rel: 'noopener' }, blob.type === 'image/png' ? 'Abrir / descargar imagen' : 'Abrir / descargar PDF'),
 		h('button', { class: 'enlace', onclick: () => hoja.remove() }, 'Cerrar')));
 	document.body.append(hoja);
 }
@@ -461,143 +478,6 @@ async function imprimirReceta(p, c) {
 	entregar(doc, nombreArchivo('Receta', p.hc, c.f), 'Receta en PDF');
 }
 
-// ---------- Estadística ----------
-
-const _filtroEst = { desde: null, hasta: null, medico: '', turno: 0, tipo: 0 };
-
-function medicosEnDatos() {
-	const vistos = new Map();
-	for (const r of S.est) {
-		const clave = r[4] != null ? 'i' + r[4] : 'c' + r[5];
-		if (!vistos.has(clave)) vistos.set(clave, { clave, nombre: nombreMedico({ u: r[4], uc: r[5] }) });
-	}
-	return [...vistos.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-}
-function claveMedico(r) { return r[4] != null ? 'i' + r[4] : 'c' + r[5]; }
-function claveUsuario() { return 'i' + S.usuario.id; }
-
-function selectorMedico(permitirOtros, valor, conTodos) {
-	const lista = medicosEnDatos();
-	if (!lista.some(m => m.clave === claveUsuario())) lista.unshift({ clave: claveUsuario(), nombre: nombreUsuario(S.usuario) });
-	const opciones = permitirOtros ? lista : lista.filter(m => m.clave === claveUsuario());
-	const sel = h('select', null, permitirOtros && conTodos ? h('option', { value: '' }, 'Todos los profesionales') : null, opciones.map(m => h('option', { value: m.clave }, m.nombre)));
-	sel.value = valor && [...sel.options].some(o => o.value === valor) ? valor : (permitirOtros && conTodos ? '' : claveUsuario());
-	return sel;
-}
-
-function vistaEstadistica(c) {
-	const f = _filtroEst;
-	if (!f.desde) { f.hasta = hoyTexto(); f.desde = primerDiaMes(f.hasta); f.medico = puede('estOtros') ? '' : claveUsuario(); }
-	const desde = h('input', { type: 'date', value: f.desde });
-	const hasta = h('input', { type: 'date', value: f.hasta });
-	const medico = selectorMedico(puede('estOtros'), f.medico, true);
-	const turno = h('select', null, TURNOS.map((t, i) => h('option', { value: i }, t)));
-	turno.value = f.turno;
-	const tipo = h('select', null, h('option', { value: 0 }, 'Todos los servicios'), Object.entries(TIPOS).map(([k, t]) => h('option', { value: k }, t)));
-	tipo.value = f.tipo;
-	const atajos = h('div', { class: 'atajos' },
-		[['Este mes', () => [primerDiaMes(hoyTexto()), hoyTexto()]], ['Mes anterior', () => { const u = sumarDias(primerDiaMes(hoyTexto()), -1); return [primerDiaMes(u), u]; }],
-		['Últimos 7 días', () => [sumarDias(hoyTexto(), -6), hoyTexto()]], ['Este año', () => [hoyTexto().slice(0, 4) + '-01-01', hoyTexto()]]]
-			.map(([t, fn]) => h('button', { class: 'chip', onclick: () => { [desde.value, hasta.value] = fn(); calcular(); } }, t)));
-	const salida = h('div');
-	const calcular = () => {
-		Object.assign(f, { desde: desde.value, hasta: hasta.value, medico: medico.value, turno: +turno.value, tipo: +tipo.value });
-		vaciar(salida);
-		if (!f.desde || !f.hasta || f.desde > f.hasta) return poner(salida, h('p', { class: 'nota' }, 'Revise las fechas.'));
-		const r = estadistica(f);
-		const filtro = { desde: f.desde, hasta: f.hasta, turno: f.turno, medico: medico.selectedOptions[0]?.textContent || '', servicio: tipo.selectedOptions[0]?.textContent || '' };
-		poner(salida, 
-			h('div', { class: 'cifras' }, [['Atenciones', r.total], ['Pacientes', r.pacientes], ['Nuevos', r.nuevos], ['Febriles ≥38', r.febriles38]].map(([t, n]) => h('div', null, h('b', null, numero(n)), h('small', null, t)))),
-			r.total ? h('button', { class: 'primario', onclick: async () => { await registrar('Estadística', `${fechaCorta(f.desde)} al ${fechaCorta(f.hasta)} · ${filtro.medico}`, []); entregar(P.estadisticaPdf(r, filtro, contexto()), nombreArchivo('Estadistica', f.desde, f.hasta), 'Estadística en PDF'); } }, 'PDF de la estadística') : null,
-			grafico('Diagnósticos más frecuentes', r.diagnosticos.map(d => [`${d.cie} ${d.desc}`, d.n])),
-			r.porMedico.length > 1 ? grafico('Por profesional', r.porMedico.map(m => [m.nombre, m.n])) : null,
-			grafico('Por turno', r.porTurno.map(t => [t.nombre, t.n])),
-			grafico('Por servicio', r.porTipo.map(t => [t.nombre, t.n])),
-			grafico('Por prioridad', r.porPrioridad.map(t => [t.nombre, t.n])),
-			grafico('Por semana epidemiológica', r.porSemana.map(s => [`${s.nombre} (${fechaCorta(s.desde).slice(0, 5)}–${fechaCorta(s.hasta).slice(0, 5)})`, s.n])),
-		);
-	};
-	for (const x of [desde, hasta, medico, turno, tipo]) x.addEventListener('change', calcular);
-	poner(c, h('div', { class: 'filtros' }, h('label', null, 'Desde', desde), h('label', null, 'Hasta', hasta), h('label', { class: 'ancho' }, 'Profesional', medico), h('label', null, 'Turno', turno), h('label', null, 'Servicio', tipo)), atajos, salida);
-	calcular();
-}
-
-function grafico(titulo, datos) {
-	if (!datos.length) return null;
-	const max = Math.max(...datos.map(d => d[1]));
-	return h('div', { class: 'tarjeta grafico' }, h('h3', null, titulo), datos.map(([t, n]) =>
-		h('div', { class: 'barra' }, h('span', { class: 'rotulo' }, t), h('span', { class: 'pista' }, h('span', { class: 'relleno', style: { width: (100 * n / max).toFixed(1) + '%' } })), h('b', null, numero(n)))));
-}
-
-function estadistica(f) {
-	const primera = new Map();
-	for (const r of S.est) { const x = primera.get(r[1]); if (!x || r[2] < x) primera.set(r[1], r[2]); }
-	const filas = S.est.filter(r => r[2] && r[2] >= f.desde && r[2] <= f.hasta && (!f.medico || claveMedico(r) === f.medico)
-		&& (!f.turno || turnoDe(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
-	const contar = (fn) => { const m = new Map(); for (const r of filas) for (const k of [].concat(fn(r))) if (k != null) m.set(k, (m.get(k) || 0) + 1); return m; };
-	const pacientes = new Set(filas.map(r => r[1]));
-	let nuevos = 0;
-	for (const p of pacientes) if (primera.get(p) >= f.desde) nuevos++;
-	const dx = contar(r => [...new Set(r[8].map(d => d[0]))]);
-	const sem = new Map();
-	for (const r of filas) {
-		const s = semanaEpi(r[2]);
-		const k = `${s.anio}-${String(s.semana).padStart(2, '0')}`;
-		const x = sem.get(k) || { nombre: `SE ${s.semana}-${s.anio}`, desde: r[2], hasta: r[2], n: 0 };
-		x.n++; if (r[2] < x.desde) x.desde = r[2]; if (r[2] > x.hasta) x.hasta = r[2];
-		sem.set(k, x);
-	}
-	const med = contar(r => claveMedico(r));
-	return {
-		total: filas.length, pacientes: pacientes.size, nuevos, recurrentes: pacientes.size - nuevos,
-		febriles38: filas.filter(r => r[10] >= 38).length, febriles39: filas.filter(r => r[10] >= 39).length,
-		diagnosticos: [...dx].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([cie, n]) => ({ cie, desc: S.cie[cie] || '', n })),
-		porMedico: [...med].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ nombre: k[0] === 'i' ? nombreMedico({ u: +k.slice(1) }) : nombreMedico({ uc: k.slice(1) }), n })),
-		porTurno: [1, 2, 3, 0].map(t => ({ nombre: TURNO_CORTO[t], n: filas.filter(r => turnoDe(r[3]) === t).length })).filter(x => x.n),
-		porTipo: [...contar(r => r[6] ?? 0)].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ nombre: TIPOS[k] || 'Sin indicar', n })),
-		porPrioridad: [1, 2, 3, 4, null].map(k => ({ nombre: k ? prioridadTexto(k) : 'Sin prioridad', n: filas.filter(r => (r[7] || null) === k).length })).filter(x => x.n),
-		porSemana: [...sem.entries()].sort().map(x => x[1]),
-	};
-}
-
-// ---------- HIS ----------
-
-const _filtroHis = { fecha: null, medico: null, turno: 0 };
-
-function vistaHis(c) {
-	const f = _filtroHis;
-	const otros = puede('hisOtros');
-	if (!f.fecha) {
-		f.medico = claveUsuario();
-		const mias = S.est.filter(r => claveMedico(r) === f.medico).map(r => r[2]).sort();
-		f.fecha = mias.length ? mias[mias.length - 1] : hoyTexto();
-	}
-	const fecha = h('input', { type: 'date', value: f.fecha });
-	const medico = selectorMedico(otros, f.medico, false);
-	const turno = h('select', null, TURNOS.map((t, i) => h('option', { value: i }, t)));
-	turno.value = f.turno;
-	const salida = h('div');
-	const mostrar = () => {
-		Object.assign(f, { fecha: fecha.value, medico: medico.value, turno: +turno.value });
-		vaciar(salida);
-		const filas = S.est.filter(r => r[2] === f.fecha && claveMedico(r) === f.medico && (!f.turno || turnoDe(r[3]) === f.turno))
-			.sort((a, b) => (a[3] || '').localeCompare(b[3] || ''))
-			.map(r => ({ f: r[2], h: r[3], tipo: r[6], fin: r[9], p: S.porId.get(r[1]), dxTexto: r[8].map(d => `${d[0]}${S.cie[d[0]] ? ' ' + S.cie[d[0]] : ''}${d[1] ? ' (' + d[1] + ')' : ''}`).join('\n') }));
-		const nombre = medico.selectedOptions[0]?.textContent || '';
-		if (!filas.length) return poner(salida, h('p', { class: 'nota' }, 'No hay atenciones de este profesional en esa fecha y turno.'));
-		poner(salida, 
-			h('button', { class: 'primario', onclick: async () => { await registrar('HIS', `${nombre} · ${fechaCorta(f.fecha)} · ${TURNOS[f.turno]} · ${filas.length} atenciones`, [nombre]); entregar(P.hisPdf(filas, { fecha: f.fecha, turno: f.turno, medico: nombre }, contexto()), nombreArchivo('HIS', f.fecha, nombre), 'Registro diario en PDF'); } }, `PDF del registro diario (${filas.length})`),
-			filas.map((r, i) => h('div', { class: 'tarjeta his', onclick: () => r.p && pantallaPaciente(r.p.id) },
-				h('b', null, `${i + 1}. ${r.h || '--:--'} · ${r.p ? r.p.ap + ' ' + r.p.no : 'Paciente no encontrado'}`),
-				h('small', null, [r.p ? `HC ${r.p.hc}` : '', r.p?.doc, r.p ? edadTexto(r.p.nac, r.f) : '', r.p?.sx, TIPOS[r.tipo], FINANCIADOR[r.fin]].filter(Boolean).join(' · ')),
-				h('span', { class: 'dx' }, r.dxTexto.split('\n').join(' · ') || 'Sin diagnóstico'))),
-			h('p', { class: 'nota' }, 'Formato de consulta para ubicar las atenciones. No reemplaza el registro HIS oficial.'));
-	};
-	for (const x of [fecha, medico, turno]) x.addEventListener('change', mostrar);
-	poner(c, h('div', { class: 'filtros' }, h('label', null, 'Fecha', fecha), h('label', null, 'Turno', turno), h('label', { class: 'ancho' }, 'Profesional', medico)), salida);
-	mostrar();
-}
-
 // ---------- Más ----------
 
 async function vistaMas(c) {
@@ -608,7 +488,8 @@ async function vistaMas(c) {
 			h('dt', null, 'Datos al'), h('dd', null, fechaHora(e.generado)),
 			h('dt', null, 'Exportados por'), h('dd', null, `${e.exportadoPor?.nombre || ''}${e.pc ? ' · PC ' + e.pc : ''}`),
 			h('dt', null, 'Última importación'), h('dd', null, `${fechaHora(e.importado)} (${e.tipo === 'cambios' ? 'cambios desde ' + fechaCorta(e.desde) : 'completa'})`),
-			h('dt', null, 'Pacientes'), h('dd', null, numero(S.indice.length)),
+			h('dt', null, 'Contenido'), h('dd', null, e.alcance === 'propias' ? `Solo atenciones de ${e.exportadoPor?.nombre || 'quien exportó'}` : 'Todos los médicos'),
+			h('dt', null, S.soloMias ? 'Sus pacientes' : 'Pacientes'), h('dd', null, numero(S.indice.length)),
 			h('dt', null, 'Atenciones'), h('dd', null, numero(S.est.length)),
 			h('dt', null, 'Espacio usado'), espacio)),
 		h('button', { class: 'primario', onclick: () => pantallaImportar(() => pantallaPrincipal('mas')) }, 'Importar archivo nuevo'),
@@ -659,15 +540,17 @@ function pantallaConfiguracion() {
 		h('p', { class: 'nota' }, 'Se guarda en este celular y se conserva al importar archivos nuevos. El administrador tiene todos los permisos.'),
 		h('div', { class: 'tarjeta' }, h('h3', null, 'Rol de cada usuario'), filasRoles),
 		h('div', { class: 'tarjeta' }, h('h3', null, 'Médico'),
+			permiso('medico', 'verOtros', 'Ver pacientes y atenciones de otros médicos (si no, solo las suyas)'),
 			permiso('medico', 'imprimirOtros', 'Imprimir historias y recetas de otros médicos'),
 			permiso('medico', 'estOtros', 'Ver estadísticas de otros médicos y del servicio'),
 			permiso('medico', 'hisOtros', 'Ver e imprimir el registro diario (HIS) de otros médicos')),
 		h('div', { class: 'tarjeta' }, h('h3', null, 'Jefatura'),
+			permiso('jefatura', 'verOtros', 'Ver pacientes y atenciones de todos los médicos'),
 			permiso('jefatura', 'imprimirOtros', 'Imprimir historias y recetas de cualquier médico'),
 			permiso('jefatura', 'estOtros', 'Ver estadísticas de todos los médicos'),
 			permiso('jefatura', 'hisOtros', 'Ver e imprimir el registro diario (HIS) de cualquier médico')),
 		h('div', { class: 'tarjeta' }, h('h3', null, 'Seguridad'), h('label', null, 'Cerrar sesión sin uso tras', bloqueo)),
-		h('button', { class: 'primario', onclick: async () => { await A.guardar('config', cfg); S.config = cfg; S.rol = rolDe(S.usuario); estado.textContent = 'Configuración guardada.'; } }, 'Guardar'),
+		h('button', { class: 'primario', onclick: async () => { await A.guardar('config', cfg); S.config = cfg; S.rol = rolDe(S.usuario); await recargarDatos(); estado.textContent = 'Configuración guardada.'; } }, 'Guardar'),
 		estado));
 }
 
@@ -698,9 +581,17 @@ function registrarServiceWorker() {
 			w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) avisar(w); });
 		});
 	}).catch(e => console.warn('Sin modo sin conexión:', e));
+	// Solo se recarga al pasar a una versión nueva; la primera instalación toma el control sin recargar
+	const habiaVersion = !!navigator.serviceWorker.controller;
 	let recargando = false;
-	navigator.serviceWorker.addEventListener('controllerchange', () => { if (!recargando) { recargando = true; location.reload(); } });
+	navigator.serviceWorker.addEventListener('controllerchange', () => { if (habiaVersion && !recargando) { recargando = true; location.reload(); } });
 }
+
+R.configurar({
+	S, puede, nombreMedico, nombreUsuario, registrar, contexto, entregarArchivo,
+	pantallaPaciente: id => pantallaPaciente(id, 'reportes'),
+	refrescar: () => pantallaPrincipal('reportes'),
+});
 
 addEventListener('unhandledrejection', ev => console.error(ev.reason));
 iniciar();
