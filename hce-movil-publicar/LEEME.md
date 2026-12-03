@@ -22,7 +22,7 @@ Los datos quedan solo en el celular (IndexedDB), cifrados con una llave propia d
 
 ## Reportes
 
-Producción, HIS diario, diagnósticos más frecuentes, diagnósticos por grupo CIE-10, atenciones, edad y sexo, financiador y procedencia, comparativo mensual, pacientes nuevos y recurrentes, febriles, medicamentos, horas pico, retornos antes de 72 h y notificables. Cada gráfico se puede ver en barras, columnas, línea o dona (también en 3D), compartir como imagen o convertir en un **video de 10 segundos** que gira dos vueltas en 3D sobre fondo oscuro, para presentaciones. Todo archivo se puede **enviar por WhatsApp** (se elige el chat). El HIS diario sale además en el **formato oficial**, igual al que imprime HCE en la PC (necesita un archivo exportado con HCE actualizado, que trae los LAB y el sello). Cada reporte sale en PDF, impreso, para Excel (CSV) o como texto para WhatsApp.
+Producción, HIS diario, diagnósticos más frecuentes, diagnósticos por grupo CIE-10, atenciones, edad y sexo, financiador y procedencia, comparativo mensual, pacientes nuevos y recurrentes, febriles, medicamentos, horas pico, retornos antes de 72 h y notificables. Cada gráfico se puede ver en barras, columnas, línea o dona (también en 3D), compartir como imagen o convertir en un **video de 10 segundos** que da una vuelta lenta en 3D sobre fondo oscuro, para presentaciones. Todo archivo se puede **enviar por WhatsApp** (se elige el chat). El HIS diario sale además en el **formato oficial**, igual al que imprime HCE en la PC (necesita un archivo exportado con HCE actualizado, que trae los LAB y el sello). Cada reporte sale en PDF, impreso, para Excel (CSV) o como texto para WhatsApp.
 
 Cada PDF generado queda anotado en el **Registro de impresiones** del celular.
 

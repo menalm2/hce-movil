@@ -1,8 +1,8 @@
-// Video del gráfico: el gráfico en 3D da dos vueltas completas sobre fondo oscuro con luces tenues desde atrás
+// Video del gráfico: el gráfico en 3D da una vuelta completa y lenta (10 s) sobre fondo oscuro con luces tenues desde atrás
 // y bordes oscurecidos. Las etiquetas y los nombres se dibujan siempre de frente y en una leyenda fija, para que se lean.
 import { COLORES } from './graficos.js';
 
-const ANCHO = 720, ALTO = 960, FPS = 30, DURACION = 10; // segundos: 2 vueltas
+const ANCHO = 720, ALTO = 960, FPS = 30, DURACION = 10; // segundos: una vuelta lenta (03/12: dos vueltas resultaban muy rápidas)
 const FUENTE = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 const num = n => (Math.round((n || 0) * 10) / 10).toLocaleString('es-PE');
 
@@ -28,10 +28,21 @@ function escena(g) {
 	const dona = /^torta/.test(g.tipo || '');
 	let items;
 	if (g.series) {
-		const cats = g.datos.slice(0, 6);
+		// Serie en el tiempo o más de 12 grupos: todos los períodos, con las series apiladas en una sola columna
+		const largo = g.temporal || g.datos.length > 12;
+		const cats = largo ? g.datos.slice(-60) : g.datos.slice(0, 12);
 		items = [];
-		cats.forEach((d, i) => g.series.forEach((s, k) => items.push({ grupo: i, nombre: d[0], serie: s.nombre, valor: d[1][k], color: s.color || COLORES[k % COLORES.length] })));
-		return { dona: false, items, cats: cats.map(d => d[0]), series: g.series };
+		cats.forEach((d, i) => g.series.forEach((s, k) => items.push({ grupo: i, nombre: d[0], serie: s.nombre, valor: d[1][k] || 0, color: s.color || COLORES[k % COLORES.length] })));
+		return { dona: false, items, cats: cats.map(d => d[0]), series: g.series, apilado: largo || /apil/.test(g.tipo || ''), temporal: largo };
+	}
+	// Serie en el tiempo (semanas epidemiológicas, meses, días): se muestran todos los períodos, también los de cero
+	const ordenado = g.datos.every((d, i) => !i || g.datos[i - 1][1] >= d[1]);
+	if (!dona && g.datos.length > 8 && (g.temporal || !ordenado)) {
+		const datos = g.datos.slice(-60);
+		const max = Math.max(...datos.map(d => d[1] || 0));
+		const base = (g.colorDe && g.colorDe(datos[0][0])) || COLORES[0];
+		items = datos.map((d, i) => ({ grupo: i, nombre: d[0], valor: d[1] || 0, color: (d[1] || 0) === max && max > 0 ? COLORES[3 % COLORES.length] : base }));
+		return { dona: false, temporal: true, items, cats: datos.map(d => d[0]) };
 	}
 	let datos = g.datos.filter(d => d[1] > 0);
 	if (!dona) datos = datos.slice(0, 8);
@@ -72,13 +83,22 @@ function caras(esc, crecer) {
 		}
 		return { polis, etiquetas, radioPiso: 5.6 };
 	}
-	const grupos = esc.cats.length, porGrupo = esc.series ? esc.series.length : 1;
-	const max = Math.max(...esc.items.map(i => i.valor), 1);
-	const ancho = 9, paso = ancho / grupos, w = Math.min(1.5, paso * 0.62 / porGrupo), H = 5.2;
+	const grupos = esc.cats.length, porGrupo = esc.series && !esc.apilado ? esc.series.length : 1;
+	// Apilado: cada serie empieza donde termina la anterior en la misma columna
+	const totales = esc.cats.map((_, i) => esc.items.filter(it => it.grupo === i).reduce((a, it) => a + it.valor, 0));
+	const debajo = new Map(), acum = esc.cats.map(() => 0);
+	if (esc.apilado) esc.items.forEach(it => { debajo.set(it, acum[it.grupo]); acum[it.grupo] += it.valor; });
+	const max = Math.max(...(esc.apilado ? totales : esc.items.map(i => i.valor)), 1);
+	const ancho = esc.temporal ? 11 : 9, paso = ancho / grupos, w = Math.min(1.5, paso * (esc.temporal ? 0.8 : 0.62) / porGrupo), H = 5.2;
+	// En una serie larga solo se rotulan los valores más altos (si no, los números se tapan)
+	const altos = esc.apilado ? new Set(totales.map((t, i) => [t, i]).sort((a, b) => b[0] - a[0]).slice(0, 3).filter(x => x[0] > 0).map(x => x[1])) : null;
+	const rotular = esc.temporal && !esc.apilado && grupos > 15 ? new Set(esc.items.slice().sort((a, b) => b.valor - a.valor).slice(0, 3).filter(i => i.valor > 0)) : null;
 	esc.items.forEach(it => {
-		const k = esc.series ? esc.series.findIndex(s => s.nombre === it.serie) : 0;
+		if (esc.apilado && !it.valor) return;
+		const k = esc.series && !esc.apilado ? esc.series.findIndex(s => s.nombre === it.serie) : 0;
 		const x0 = -ancho / 2 + paso * (it.grupo + 0.5) - (w * porGrupo) / 2 + w * k, x1 = x0 + w * 0.9;
-		const z0 = -w * 0.45, z1 = w * 0.45, h = Math.max(0.04, H * it.valor / max * crecer), y0 = -H / 2, y1 = y0 + h;
+		const base = esc.apilado ? H * debajo.get(it) / max * crecer : 0;
+		const z0 = -w * 0.45, z1 = w * 0.45, h = Math.max(0.04, H * it.valor / max * crecer), y0 = -H / 2 + base, y1 = y0 + h;
 		const c = it.color;
 		polis.push({ p: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], color: c, luz: 0.12, normal: [0, 1, 0] });
 		polis.push({ p: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], color: c, luz: 0, normal: [0, 0, 1] });
@@ -86,10 +106,18 @@ function caras(esc, crecer) {
 		polis.push({ p: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], color: c, luz: -0.3, normal: [1, 0, 0] });
 		polis.push({ p: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], color: c, luz: -0.3, normal: [-1, 0, 0] });
 		// Encima de cada barra solo el número (los nombres van en la leyenda, siempre legibles)
-		etiquetas.push({ pos: [(x0 + x1) / 2, y1 + 0.45, 0], arriba: num(it.valor), abajo: '', color: c });
+		if (esc.apilado) return;
+		if ((!rotular || rotular.has(it)) && !(esc.temporal && !it.valor)) etiquetas.push({ pos: [(x0 + x1) / 2, y1 + 0.45, 0], arriba: num(it.valor), abajo: '', color: c });
 	});
+	// Apilado: el total encima de las columnas más altas (o de todas si son pocas)
+	if (esc.apilado) totales.forEach((t, i) => { if (t > 0 && (grupos <= 12 || altos.has(i))) etiquetas.push({ pos: [-ancho / 2 + paso * (i + 0.5), -H / 2 + H * t / max * crecer + 0.45, 0], arriba: num(t), abajo: '', color: '#fff' }); });
+	// Serie en el tiempo: el nombre de algunos períodos al pie, repartidos
+	if (esc.temporal) {
+		const cada = Math.ceil(grupos / 7);
+		esc.cats.forEach((nombre, i) => { if (i % cada === 0 || i === grupos - 1) etiquetas.push({ pos: [-ancho / 2 + paso * (i + 0.5), -H / 2 - 0.6, w], arriba: '', abajo: recortar(String(nombre), 10), color: '#fff' }); });
+	}
 	// Con series: el nombre de cada grupo al pie de sus barras
-	if (esc.series) esc.cats.forEach((nombre, i) => etiquetas.push({ pos: [-ancho / 2 + paso * (i + 0.5), -H / 2 - 0.6, w * 1.2], arriba: '', abajo: recortar(nombre, 14), color: '#fff' }));
+	if (esc.series && !esc.temporal) esc.cats.forEach((nombre, i) => etiquetas.push({ pos: [-ancho / 2 + paso * (i + 0.5), -H / 2 - 0.6, w * 1.2], arriba: '', abajo: recortar(nombre, 14), color: '#fff' }));
 	return { polis, etiquetas, radioPiso: 6.2, pisoY: -H / 2 };
 }
 
@@ -97,7 +125,8 @@ function caras(esc, crecer) {
 
 function cuadro(ctx, g, esc, t, subtitulo) {
 	const T = t / DURACION;
-	const ang = T * 4 * Math.PI; // dos vueltas
+	// Una vuelta completa en 10 s a velocidad pareja (36° por segundo; antes eran dos vueltas, 72° por segundo)
+	const ang = T * 2 * Math.PI;
 	const crecer = Math.min(1, t / 1.4) ** 0.6;
 	const opac = Math.min(1, t / 0.6, (DURACION - t) / 0.6);
 	// Fondo oscuro
@@ -172,9 +201,23 @@ function cuadro(ctx, g, esc, t, subtitulo) {
 	if (opac < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - Math.max(0, opac)})`; ctx.fillRect(0, 0, ANCHO, ALTO); }
 }
 
+// En una serie larga la leyenda resume: total, período más alto, promedio y número de períodos
+function resumenTemporal(esc) {
+	const v = esc.items.map(i => i.valor), total = v.reduce((a, x) => a + x, 0);
+	const alto = esc.items.reduce((a, i) => (i.valor > a.valor ? i : a), esc.items[0]);
+	const gris = 'rgba(200,215,240,0.9)';
+	return [
+		{ color: esc.items[0].color, nombre: 'Total', valor: total },
+		{ color: alto.color, nombre: 'Más alto: ' + alto.nombre, valor: alto.valor },
+		{ color: gris, nombre: 'Promedio por período', valor: total / v.length },
+		{ color: gris, nombre: 'Períodos', valor: v.length },
+	];
+}
+
 function leyenda(ctx, esc) {
 	const filas = esc.series
 		? esc.series.map((s, k) => ({ color: s.color || COLORES[k % COLORES.length], nombre: s.nombre, valor: esc.items.filter(i => i.serie === s.nombre).reduce((a, i) => a + i.valor, 0) }))
+		: esc.temporal ? resumenTemporal(esc)
 		: esc.items.map(i => ({ color: i.color, nombre: i.nombre, valor: i.valor }));
 	const total = filas.reduce((a, f) => a + f.valor, 0);
 	const dos = filas.length > 4;
@@ -219,8 +262,12 @@ async function grabarWebCodecs(cfg, g, esc, subtitulo, ctx, avance) {
 	const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { error = e; } });
 	enc.configure(cfg);
 	const total = DURACION * FPS;
+	const inicio = performance.now();
 	for (let i = 0; i <= total; i++) {
 		if (error) throw error;
+		// Al ritmo real: la vista previa gira a la misma velocidad que el video (10 s), no en 1 o 2 s
+		const espera = inicio + i * 1000 / FPS - performance.now();
+		if (espera > 0) await new Promise(r => setTimeout(r, espera));
 		cuadro(ctx, g, esc, i / FPS, subtitulo);
 		const frame = new VideoFrame(ctx.canvas, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
 		enc.encode(frame, { keyFrame: i % (FPS * 2) === 0 });
@@ -228,7 +275,6 @@ async function grabarWebCodecs(cfg, g, esc, subtitulo, ctx, avance) {
 		avance?.(i / total);
 		// Deja respirar la pantalla y al codificador
 		while (enc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 5));
-		if (i % 3 === 0) await new Promise(r => setTimeout(r, 0));
 	}
 	await enc.flush();
 	if (error) throw error;

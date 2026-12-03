@@ -579,7 +579,7 @@ async function hisOficial(rep, f, paraImprimir) {
 		paraImprimir ? 'HIS listo: ábralo y elija Imprimir' : 'HIS en formato oficial');
 }
 
-// Video del gráfico girando dos vueltas en 3D (más de presentación que de estadística)
+// Video del gráfico girando una vuelta lenta en 3D (10 s) (más de presentación que de estadística)
 async function crearVideo(g, rep) {
 	const vista = h('div', { class: 'video-vista' });
 	const estado = h('p', { class: 'nota' }, 'Preparando…');

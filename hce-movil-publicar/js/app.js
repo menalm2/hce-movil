@@ -8,7 +8,7 @@ import {
 import * as P from './pdf.js';
 import * as R from './reportes.js';
 
-export const VERSION = '1.7.0';
+export const VERSION = '1.7.1';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
