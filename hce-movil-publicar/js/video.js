@@ -6,7 +6,7 @@ const ANCHO = 720, ALTO = 960, FPS = 30, DURACION = 10; // segundos: 2 vueltas
 const FUENTE = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 const num = n => (Math.round((n || 0) * 10) / 10).toLocaleString('es-PE');
 
-export const puedeVideo = g => !g.mapa && typeof MediaRecorder !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream;
+export const puedeVideo = g => !g.mapa && (typeof VideoEncoder !== 'undefined' || (typeof MediaRecorder !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream));
 
 function tipoVideo() {
 	for (const t of ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'])
@@ -201,19 +201,47 @@ function leyenda(ctx, esc) {
 
 // ---------- Grabación ----------
 
-// Graba el video mostrando el avance en «vista» (un contenedor). Devuelve { blob, extension }.
-export function grabarVideo(g, subtitulo, vista, avance) {
+// MP4 completo (no fragmentado) con WebCodecs: WhatsApp lo reconoce con sus 10 segundos.
+// Si el celular no tiene WebCodecs con H.264, se graba con MediaRecorder.
+async function codecH264() {
+	if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+	for (const codec of ['avc1.42001f', 'avc1.4d001f', 'avc1.640028']) {
+		const cfg = { codec, width: ANCHO, height: ALTO, bitrate: 5_000_000, framerate: FPS, avc: { format: 'avc' } };
+		try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch { /* sigue con el próximo */ }
+	}
+	return null;
+}
+
+async function grabarWebCodecs(cfg, g, esc, subtitulo, ctx, avance) {
+	const { Muxer, ArrayBufferTarget } = await import('../vendor/mp4-muxer.js');
+	const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: ANCHO, height: ALTO, frameRate: FPS }, fastStart: 'in-memory' });
+	let error = null;
+	const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { error = e; } });
+	enc.configure(cfg);
+	const total = DURACION * FPS;
+	for (let i = 0; i <= total; i++) {
+		if (error) throw error;
+		cuadro(ctx, g, esc, i / FPS, subtitulo);
+		const frame = new VideoFrame(ctx.canvas, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
+		enc.encode(frame, { keyFrame: i % (FPS * 2) === 0 });
+		frame.close();
+		avance?.(i / total);
+		// Deja respirar la pantalla y al codificador
+		while (enc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 5));
+		if (i % 3 === 0) await new Promise(r => setTimeout(r, 0));
+	}
+	await enc.flush();
+	if (error) throw error;
+	muxer.finalize();
+	return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), extension: 'mp4' };
+}
+
+function grabarMediaRecorder(g, esc, subtitulo, ctx, avance) {
 	return new Promise((ok, mal) => {
-		const lienzo = document.createElement('canvas');
-		lienzo.width = ANCHO; lienzo.height = ALTO;
-		lienzo.style.width = '100%'; lienzo.style.borderRadius = '12px';
-		vista.replaceChildren(lienzo);
-		const ctx = lienzo.getContext('2d');
-		const esc = escena(g);
 		const tipo = tipoVideo();
 		let grabador;
 		try {
-			grabador = new MediaRecorder(lienzo.captureStream(FPS), { ...(tipo ? { mimeType: tipo } : {}), videoBitsPerSecond: 5_000_000 });
+			grabador = new MediaRecorder(ctx.canvas.captureStream(FPS), { ...(tipo ? { mimeType: tipo } : {}), videoBitsPerSecond: 5_000_000 });
 		} catch (e) { return mal(e); }
 		const partes = [];
 		grabador.ondataavailable = e => { if (e.data.size) partes.push(e.data); };
@@ -222,7 +250,7 @@ export function grabarVideo(g, subtitulo, vista, avance) {
 			ok({ blob: new Blob(partes, { type: t.split(';')[0] }), extension: t.includes('mp4') ? 'mp4' : 'webm' });
 		};
 		cuadro(ctx, g, esc, 0, subtitulo);
-		grabador.start(500);
+		grabador.start();
 		const inicio = performance.now();
 		const paso = () => {
 			const t = (performance.now() - inicio) / 1000;
@@ -233,4 +261,20 @@ export function grabarVideo(g, subtitulo, vista, avance) {
 		};
 		requestAnimationFrame(paso);
 	});
+}
+
+// Graba el video mostrando el avance en «vista» (un contenedor). Devuelve { blob, extension }.
+export async function grabarVideo(g, subtitulo, vista, avance) {
+	const lienzo = document.createElement('canvas');
+	lienzo.width = ANCHO; lienzo.height = ALTO;
+	lienzo.style.width = '100%'; lienzo.style.borderRadius = '12px';
+	vista.replaceChildren(lienzo);
+	const ctx = lienzo.getContext('2d');
+	const esc = escena(g);
+	const cfg = await codecH264();
+	if (cfg) {
+		try { return await grabarWebCodecs(cfg, g, esc, subtitulo, ctx, avance); }
+		catch (e) { console.warn('WebCodecs no pudo grabar; se usa MediaRecorder', e); }
+	}
+	return grabarMediaRecorder(g, esc, subtitulo, ctx, avance);
 }

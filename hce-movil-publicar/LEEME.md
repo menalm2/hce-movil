@@ -36,6 +36,10 @@ Para publicar una mejora: **cambiar `VERSION` en `sw.js`** y ejecutar `PUBLICAR_
 
 ## Instalar en el celular
 
+**Compartir la dirección:** en HCE, «Exportar al celular» → sección «La app en el celular» (Copiar enlace / Enviar por WhatsApp). En la app, Más → «Compartir la app» muestra un código QR que otro médico escanea con la cámara, además de «Enviar enlace por WhatsApp» y «Copiar enlace».
+
+**Videos:** el video 360° se graba como MP4 normal (no fragmentado) para que WhatsApp lo muestre completo (10 s). Si el navegador no tiene codificador de video, se usa el método anterior.
+
 - **Android (Chrome):** abrir la dirección → menú ⋮ → «Instalar app».
 - **iPhone (Safari):** abrir la dirección → Compartir → «Agregar a pantalla de inicio». Usar siempre la app instalada: si solo se usa dentro de Safari, el iPhone puede borrar los datos tras varios días sin uso.
 

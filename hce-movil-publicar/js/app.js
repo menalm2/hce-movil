@@ -8,7 +8,7 @@ import {
 import * as P from './pdf.js';
 import * as R from './reportes.js';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.7.0';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
@@ -513,6 +513,7 @@ async function vistaMas(c) {
 		h('button', { class: 'secundario', onclick: pantallaRegistro }, S.rol === 'medico' ? 'Mis impresiones' : 'Registro de impresiones'),
 		S.rol === 'admin' ? h('button', { class: 'secundario', onclick: pantallaConfiguracion }, 'Configuración: roles y permisos') : null,
 		S.rol === 'admin' ? h('button', { class: 'peligro', onclick: borrarDatos }, 'Borrar todos los datos de este celular') : null,
+		tarjetaCompartirApp(),
 		avisoInstalacion(),
 		h('p', { class: 'nota' }, `HCE Móvil ${VERSION}. Los datos están cifrados en este celular y no se envían a Internet. La sesión se cierra tras ${S.config.bloqueoMin} minutos sin uso.`),
 	);
@@ -520,6 +521,29 @@ async function vistaMas(c) {
 		const est = await navigator.storage?.estimate?.();
 		espacio.textContent = est ? `${mb(est.usage || 0)} de ${mb(est.quota || 0)} disponibles` : 'no disponible';
 	} catch { espacio.textContent = 'no disponible'; }
+}
+
+// Dirección de la app (la misma con la que se abrió) con su código QR, para pasarla a otros médicos
+function tarjetaCompartirApp() {
+	const url = new URL('./', location.href).href;
+	const qr = h('img', { class: 'qr', alt: 'Código QR de la dirección de HCE Móvil' });
+	import('../vendor/qrcode.js').then(({ default: qrcode }) => {
+		const q = qrcode(0, 'M'); q.addData(url); q.make();
+		qr.src = q.createDataURL(6, 2);
+	}).catch(() => qr.remove());
+	const texto = `HCE Móvil: abra este enlace en su celular (Chrome en Android o Safari en iPhone) e instale la app. Luego importe el archivo que le paso, con su clave. ${url}`;
+	const estado = h('p', { class: 'nota' });
+	return h('div', { class: 'tarjeta compartir-app' }, h('h3', null, 'Compartir la app con otro médico'),
+		h('p', { class: 'nota' }, 'Que escanee el código con la cámara de su celular o envíele el enlace por WhatsApp.'),
+		qr, h('p', { class: 'enlace-app' }, url),
+		h('button', { class: 'primario whatsapp', onclick: async () => {
+			try { if (navigator.share) return await navigator.share({ title: 'HCE Móvil', text: texto }); } catch (e) { if (e.name === 'AbortError') return; }
+			location.href = 'https://wa.me/?text=' + encodeURIComponent(texto);
+		} }, 'Enviar enlace por WhatsApp'),
+		h('button', { class: 'secundario', onclick: async () => {
+			try { await navigator.clipboard.writeText(url); estado.textContent = 'Enlace copiado.'; } catch { estado.textContent = url; }
+		} }, 'Copiar enlace'),
+		estado);
 }
 
 async function pantallaRegistro() {

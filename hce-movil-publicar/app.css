@@ -141,6 +141,9 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .acciones-grafico { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip.video { background: #111a2b; color: #fff; border-color: #111a2b; }
 .video-vista { background: #05080f; border-radius: 12px; margin: 8px 0; }
+.compartir-app { text-align: center; }
+.compartir-app .qr { width: 200px; height: 200px; image-rendering: pixelated; margin: 6px auto; display: block; }
+.enlace-app { word-break: break-all; font-size: .85rem; color: var(--gris); }
 .tipos-grafico { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip.mini { min-height: 30px; padding: 3px 10px; font-size: .8rem; }
 .chip.activo { background: var(--azul); color: #fff; border-color: var(--azul); }

@@ -4,6 +4,7 @@ import { fechaCorta, fechaHora, edadTexto, TIPOS, FINANCIADOR, DESTINO, TIPO_DOC
 const AZUL = [29, 78, 137];
 
 // Los textos de HCE traen saltos de línea de Windows (\r\n): el \r suelto hace que el PDF encime las líneas
+export const sinPrioridad = dx => (dx || []).filter(d => !String(d[0] || '').trim().startsWith('9928'));
 export const limpio = t => String(t ?? '').replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
 
 function nuevo(apaisado = false) {
@@ -94,7 +95,9 @@ function vitales(c) {
 }
 
 export function textoDiagnosticos(c) {
-	if (c.dx && c.dx.length) return c.dx.map(([cie, desc, tipo]) => `${cie ? cie + ' ' : ''}${desc}${tipo ? ' (' + tipo + ')' : ''}`).join('\n');
+	// La prioridad (códigos 9928…) no es diagnóstico: se muestra aparte, como en HCE
+	const dx = sinPrioridad(c.dx);
+	if (dx.length) return dx.map(([cie, desc, tipo]) => `${cie ? cie + ' ' : ''}${desc}${tipo ? ' (' + tipo + ')' : ''}`).join('\n');
 	return [c.ciea, c.dxa].filter(Boolean).join(' ');
 }
 
@@ -167,8 +170,8 @@ export function recetaPdf(p, c, ctx) {
 		fila(`${TIPO_DOC[p.td] || 'Doc.'}:`, p.doc); fila('Atención:', FINANCIADOR[c.fin] || '', x + 50); y += 5;
 		fila('Servicio:', TIPOS[c.tipo] || ''); fila('Especialidad:', cfg['receta.especialidad'] || 'MEDICINA', x + 70); y += 6;
 		doc.setFont('helvetica', 'bold'); doc.text('Diagnóstico', x, y); y += 4.2; doc.setFont('helvetica', 'normal');
-		for (const d of (c.dx || []).slice(0, 4)) { doc.text(`${d[0]}  ${d[1]}`, x + 2, y, { maxWidth: ancho - 2 }); y += 4.2; }
-		if (!(c.dx || []).length && (c.ciea || c.dxa)) { doc.text(`${c.ciea} ${c.dxa}`.trim(), x + 2, y, { maxWidth: ancho - 2 }); y += 4.2; }
+		for (const d of sinPrioridad(c.dx).slice(0, 4)) { doc.text(`${d[0]}  ${d[1]}`, x + 2, y, { maxWidth: ancho - 2 }); y += 4.2; }
+		if (!sinPrioridad(c.dx).length && (c.ciea || c.dxa)) { doc.text(`${c.ciea} ${c.dxa}`.trim(), x + 2, y, { maxWidth: ancho - 2 }); y += 4.2; }
 		doc.autoTable({
 			startY: y + 1, margin: { left: x, right: doc.internal.pageSize.getWidth() - x - ancho }, tableWidth: ancho, theme: 'grid',
 			styles: { fontSize: 7.8, cellPadding: 1, overflow: 'linebreak' }, headStyles: { fillColor: AZUL, fontSize: 7.8 },
