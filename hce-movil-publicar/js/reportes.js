@@ -4,12 +4,15 @@ import { h, poner, vaciar, hoyTexto, fechaCorta, primerDiaMes, sumarDias, edadPa
 	TURNOS, TURNO_CORTO, TIPOS, FINANCIADOR, prioridadTexto, numero, dos } from './util.js';
 import { NOTIFICABLES } from './notificables.js';
 import { dibujar, aBlob, tiene, NOMBRE_TIPO } from './graficos.js';
+import { hisOficialPdf, turnoHis } from './his.js';
+import { PANELES, grafico as graficoPanel, indicadores, tablaDe, grabada, interrumpida, PRIORIDAD } from './paneles.js';
 
 // Fila de atención (ver filaEstadistica en app.js):
 // 0 consulta, 1 paciente, 2 fecha, 3 hora, 4 usuario, 5 cmp, 6 servicio, 7 prioridad, 8 [[cie, tipo]], 9 financiador, 10 T°, 11 [medicamentos]
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
 export const REPORTES = [
+	...PANELES.map(p => ({ id: 'panel-' + p.id, panel: p, grupo: 'Paneles (como en HCE)', titulo: p.nombre, desc: 'Panel de HCE: cifras del período y ' + p.graficos.length + ' gráficos.', filtros: 'periodo', permiso: 'estOtros' })),
 	{ id: 'produccion', titulo: 'Producción', desc: 'Atenciones por día o mes, pacientes, promedio diario, turnos y servicios.', filtros: 'periodo', permiso: 'estOtros' },
 	{ id: 'his', titulo: 'HIS diario', desc: 'Registro diario de atenciones por profesional y turno, con la hoja en el orden del HIS.', filtros: 'dia', permiso: 'hisOtros', apaisado: true },
 	{ id: 'dx', titulo: 'Diagnósticos más frecuentes', desc: 'Los 10 diagnósticos más registrados, con su CIE-10.', filtros: 'periodo', permiso: 'estOtros' },
@@ -28,7 +31,7 @@ export const REPORTES = [
 
 let api = null;       // funciones y estado de app.js
 let _actual = null;   // reporte abierto
-const _filtro = { desde: null, hasta: null, dia: null, medico: null, medicoDia: null, turno: 0, tipo: 0 };
+const _filtro = { desde: null, hasta: null, dia: null, medico: null, medicoDia: null, turno: 0, tipo: 0, prioridad: 0 };
 const _tipoGrafico = {};
 
 export function configurar(funciones) { api = funciones; }
@@ -42,8 +45,10 @@ export function vistaReportes(c) {
 		h('h2', null, 'Reportes'),
 		(S.estVersion || 1) < 2 ? h('div', { class: 'aviso' }, 'Algunos reportes (medicamentos, distrito en el HIS) necesitan un archivo exportado con la versión nueva de HCE. Vuelva a importar uno reciente.') : null,
 		S.soloMias ? h('p', { class: 'nota' }, 'Los reportes usan solo sus atenciones.') : null,
-		REPORTES.map(r => h('button', { class: 'fila', onclick: () => { _actual = r.id; api.refrescar(); } },
-			h('b', null, r.titulo), h('small', null, r.desc))));
+		[...new Set(REPORTES.map(r => r.grupo || 'Reportes'))].map(g => [
+			h('h3', { class: 'grupo-reportes' }, g),
+			REPORTES.filter(r => (r.grupo || 'Reportes') === g).map(r => h('button', { class: 'fila', onclick: () => { _actual = r.id; api.refrescar(); } },
+				h('b', null, r.titulo), h('small', null, r.desc)))]));
 }
 
 function vistaReporte(c, id) {
@@ -63,34 +68,58 @@ function vistaReporte(c, id) {
 
 	const desde = h('input', { type: 'date', value: f.desde });
 	const hasta = h('input', { type: 'date', value: f.hasta });
-	const dia = h('input', { type: 'date', value: f.dia });
+	const dia = h('select');
 	const medico = selectorMedico(otros, f[campo], def.filtros === 'periodo');
 	const turno = h('select', null, TURNOS.map((t, i) => h('option', { value: i }, t)));
 	turno.value = f.turno;
+	const turnoHisSel = h('select', null, ['Todos los turnos', 'Mañana (hasta 12:59)', 'Tarde (13:00–18:59)', 'Noche (19:00–23:59)'].map((t, i) => h('option', { value: i }, t)));
+	turnoHisSel.value = f.turno;
 	const tipo = h('select', null, h('option', { value: 0 }, 'Todos los servicios'), Object.entries(TIPOS).map(([k, t]) => h('option', { value: k }, t)));
 	tipo.value = f.tipo;
+	const prioridad = h('select', null, h('option', { value: 0 }, 'Todas las prioridades'), [1, 2, 3, 4].map(p => h('option', { value: p }, PRIORIDAD[p])));
+	prioridad.value = f.prioridad;
+	// HIS: lista de los días que atendió el profesional elegido (los más recientes primero)
+	const diasDe = clave => {
+		const n = new Map();
+		for (const r of S.est) if (claveMedico(r) === clave && r[2]) n.set(r[2], (n.get(r[2]) || 0) + 1);
+		return [...n].sort((a, b) => b[0].localeCompare(a[0]));
+	};
+	const llenarDias = () => {
+		const lista = diasDe(medico.value);
+		poner(vaciar(dia), lista.length ? lista.map(([d, k]) => h('option', { value: d }, `${DIAS[new Date(d + 'T12:00').getDay()].slice(0, 3)} ${fechaCorta(d)} · ${k} ${k === 1 ? 'atención' : 'atenciones'}`))
+			: h('option', { value: '' }, 'Sin atenciones'));
+		dia.value = lista.some(x => x[0] === f.dia) ? f.dia : lista[0]?.[0] || '';
+	};
 	const salida = h('div', { class: 'reporte' });
 	const acciones = h('div', { class: 'barra-acciones' });
 
+	if (def.filtros === 'dia') { llenarDias(); medico.addEventListener('change', () => { f.dia = null; llenarDias(); }); }
 	const calcular = () => {
-		Object.assign(f, { desde: desde.value, hasta: hasta.value, dia: dia.value, [campo]: medico.value, turno: +turno.value, tipo: +tipo.value });
+		f.prioridad = +prioridad.value;
+		Object.assign(f, { desde: desde.value, hasta: hasta.value, dia: dia.value, [campo]: medico.value, turno: def.filtros === 'dia' ? +turnoHisSel.value : +turno.value, tipo: +tipo.value });
 		vaciar(salida); vaciar(acciones);
 		const filtro = describirFiltro(def, f, medico, tipo);
 		if (def.filtros === 'periodo' && (!f.desde || !f.hasta || f.desde > f.hasta)) return poner(salida, h('p', { class: 'nota' }, 'Revise las fechas.'));
 		if (def.requiere && (S.estVersion || 1) < def.requiere) return poner(salida, h('div', { class: 'aviso' }, 'Este reporte necesita un archivo exportado con la versión nueva de HCE. Exporte de nuevo en HCE e importe el archivo aquí.'));
-		const rep = CALCULOS[def.id](filas(def, f), f, def);
+		const rep = def.panel ? calcularPanel(def, f) : CALCULOS[def.id](filas(def, f), f, def);
 		rep.titulo = def.titulo;
 		rep.filtro = filtro;
 		rep.apaisado = def.apaisado;
 		rep.id = def.id;
 		mostrar(salida, rep);
 		poner(acciones,
-			h('button', { class: 'primario', onclick: () => compartirPdf(rep) }, 'Compartir PDF'),
-			h('button', { class: 'secundario', onclick: () => imprimir(rep) }, 'Imprimir'),
+			def.id === 'his' ? [
+				h('button', { class: 'primario', onclick: () => hisOficial(rep, f, false) }, 'HIS oficial (PDF)'),
+				h('button', { class: 'secundario', onclick: () => hisOficial(rep, f, true) }, 'Imprimir HIS'),
+				h('button', { class: 'secundario', onclick: () => compartirPdf(rep) }, 'Resumen PDF'),
+			] : [
+				h('button', { class: 'primario', onclick: () => compartirPdf(rep) }, 'Compartir PDF'),
+				h('button', { class: 'secundario', onclick: () => imprimir(rep) }, 'Imprimir'),
+			],
 			h('button', { class: 'secundario', onclick: () => compartirExcel(rep) }, 'Excel'),
 			h('button', { class: 'secundario', onclick: () => compartirTexto(rep) }, 'Texto (WhatsApp)'));
 	};
-	for (const x of [desde, hasta, dia, medico, turno, tipo]) x.addEventListener('change', calcular);
+	for (const x of [desde, hasta, dia, medico, turno, turnoHisSel, tipo, prioridad]) x.addEventListener('change', calcular);
 	const atajos = h('div', { class: 'atajos' },
 		[['Este mes', () => [primerDiaMes(hoyTexto()), hoyTexto()]], ['Mes anterior', () => { const u = sumarDias(primerDiaMes(hoyTexto()), -1); return [primerDiaMes(u), u]; }],
 		['Últimos 7 días', () => [sumarDias(hoyTexto(), -6), hoyTexto()]], ['Este año', () => [hoyTexto().slice(0, 4) + '-01-01', hoyTexto()]]]
@@ -99,28 +128,48 @@ function vistaReporte(c, id) {
 		h('button', { class: 'enlace izquierda', onclick: () => { _actual = null; api.refrescar(); } }, '‹ Todos los reportes'),
 		h('h2', null, def.titulo),
 		def.filtros === 'dia'
-			? h('div', { class: 'filtros' }, h('label', null, 'Fecha', dia), h('label', null, 'Turno', turno), h('label', { class: 'ancho' }, 'Profesional', medico))
+			? h('div', { class: 'filtros' }, h('label', { class: 'ancho' }, 'Día atendido', dia), h('label', null, 'Turno', turnoHisSel), h('label', { class: 'ancho' }, 'Profesional', medico), h('label', { class: 'ancho' }, 'Servicio', tipo))
 			: [h('div', { class: 'filtros' }, h('label', null, 'Desde', desde), h('label', null, 'Hasta', hasta), h('label', { class: 'ancho' }, 'Profesional', medico),
-				h('label', null, 'Turno', turno), h('label', null, 'Servicio', tipo)), atajos],
+				h('label', null, 'Turno', turno), h('label', null, 'Servicio', tipo), def.panel ? h('label', { class: 'ancho' }, 'Prioridad', prioridad) : null), atajos],
 		acciones, salida);
 	calcular();
 }
 
+// Panel: mismos filtros que Estadísticas de HCE (solo atenciones grabadas; las interrumpidas aparte) y prioridad opcional
+function calcularPanel(def, f) {
+	const base = filas(def, f).filter(r => grabada(r) && (!f.prioridad || r[7] === f.prioridad));
+	const cs = base.filter(r => !interrumpida(r));
+	const ctx = { cs, conInterrumpidas: base, todas: api.S.est.filter(grabada), f, paciente, cie: api.S.cie, hoy: hoyTexto() };
+	const graficos = def.panel.graficos.map(([t, e]) => graficoPanel(t, e, ctx)).filter(Boolean);
+	const sinPanel = !api.S.est.some(r => r[14]);
+	return {
+		resumen: indicadores(cs, ctx.todas),
+		graficos,
+		tablas: graficos.filter(tiene).map(tablaDe),
+		ocultarTablas: true,
+		nota: (f.prioridad ? PRIORIDAD[f.prioridad] + '. ' : '') + 'Mismas reglas que los paneles de Estadísticas de HCE.'
+			+ (sinPanel ? ' Para tiempos, interrumpidas, sintomáticos y violencia, importe un archivo exportado con HCE actualizado.' : ''),
+	};
+}
+
 function describirFiltro(def, f, medico, tipo) {
 	const m = medico.selectedOptions[0]?.textContent || '';
-	if (def.filtros === 'dia') return [`${m} · ${fechaCorta(f.dia)} · ${TURNOS[f.turno]}`];
+	if (def.filtros === 'dia') return [`${m} · ${fechaCorta(f.dia)} · ${['Todos los turnos', 'Turno mañana', 'Turno tarde', 'Turno noche'][f.turno]}${f.tipo ? ' · ' + tipo.selectedOptions[0]?.textContent : ''}`];
 	return [`${fechaCorta(f.desde)} al ${fechaCorta(f.hasta)} · ${m}`, [TURNOS[f.turno], f.tipo ? tipo.selectedOptions[0]?.textContent : 'Todos los servicios'].join(' · ')];
 }
 
 function filas(def, f) {
 	const S = api.S;
-	if (def.filtros === 'dia') return S.est.filter(r => r[2] === f.dia && claveMedico(r) === f.medicoDia && (!f.turno || turnoDe(r[3]) === f.turno));
+	// El HIS usa los turnos de la impresión de HCE: mañana hasta las 12:59, tarde 13–18, noche 19–23
+	if (def.filtros === 'dia') return S.est.filter(r => r[2] === f.dia && claveMedico(r) === f.medicoDia && (!f.turno || turnoHis(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
 	return S.est.filter(r => r[2] && r[2] >= f.desde && r[2] <= f.hasta && (!f.medico || claveMedico(r) === f.medico)
 		&& (!f.turno || turnoDe(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
 }
 
 // ---------- Cálculos ----------
 
+// Códigos de prioridad de emergencia (no son diagnósticos)
+const esPrioridadHis = c => /^9928[1-5](\.01)?$/.test((c || '').trim());
 const contar = (filas, fn) => { const m = new Map(); for (const r of filas) for (const k of [].concat(fn(r))) if (k != null && k !== '') m.set(k, (m.get(k) || 0) + 1); return m; };
 const ordenar = m => [...m].sort((a, b) => b[1] - a[1]);
 const pct = (n, t) => t ? `${Math.round(1000 * n / t) / 10} %` : '';
@@ -189,14 +238,14 @@ const CALCULOS = {
 				filas: filasHis,
 				anchos: { 0: 7, 1: 8, 2: 11, 3: 14, 4: 18, 5: 15, 6: 24, 7: 12, 8: 9, 9: 10, 10: 9, 12: 9, 13: 15 },
 			}],
-			graficos: [{ titulo: 'Diagnósticos del día', tipo: 'barras', datos: ordenar(contar(lista, r => r[8].map(d => d[0]))).slice(0, 10).map(([k, n]) => [`${k} ${descCie(k)}`, n]) }],
+			graficos: [{ titulo: 'Diagnósticos del día', tipo: 'barras', datos: ordenar(contar(lista, r => r[8].map(d => d[0]).filter(c => !esPrioridadHis(c)))).slice(0, 10).map(([k, n]) => [`${k} ${descCie(k)}`, n]) }],
 			nota: 'Estab./Serv.: N nuevo, C continuador (servicio: primera atención del año en ese servicio). Tipo de diagnóstico: P presuntivo, D definitivo, R repetido. Formato de consulta; no reemplaza el registro HIS oficial.',
 			lista: ordenadas.map(r => ({ r, p: paciente(r) })),
 		};
 	},
 
 	dx(lista) {
-		const m = ordenar(contar(lista, r => [...new Set(r[8].map(d => d[0]))]));
+		const m = ordenar(contar(lista, r => [...new Set(r[8].map(d => d[0]).filter(c => !esPrioridadHis(c)))]));
 		const total = m.reduce((a, x) => a + x[1], 0);
 		const top = m.slice(0, 10);
 		return {
@@ -463,13 +512,14 @@ function mostrar(salida, rep) {
 			h('small', null, [p ? `HC ${p.hc}` : '', p?.doc, p?.sx, TIPOS[r[6]], FINANCIADOR[r[9]]].filter(Boolean).join(' · ')),
 			h('span', { class: 'dx' }, r[8].map(d => `${d[0]} ${descCie(d[0])}${d[1] ? ' (' + d[1] + ')' : ''}`).join(' · ') || 'Sin diagnóstico'))) : null,
 		rep.graficos.map(g => tarjetaGrafico(g, rep)),
-		rep.tablas.filter(t => !t.ancha || !rep.lista).map(t => tablaHtml(t)),
+		rep.ocultarTablas ? null : rep.tablas.filter(t => !t.ancha || !rep.lista).map(t => tablaHtml(t)),
 		rep.nota ? h('p', { class: 'nota' }, rep.nota) : null);
 	if (!rep.graficos.some(g => tiene(g)) && !rep.tablas.some(t => t.filas.length))
 		poner(salida, h('p', { class: 'nota' }, 'No hay datos para estos filtros.'));
 }
 
 function tiposDe(g) {
+	if (g.mapa) return ['mapa'];
 	if (g.tipos) return g.tipos;
 	if (g.series) return ['grupos', 'apiladas'];
 	if (g.temporal) return ['linea', 'columnas', 'barras'];
@@ -507,6 +557,25 @@ function tablaHtml(t) {
 
 // ---------- Compartir, PDF e impresión ----------
 
+// HIS en el formato oficial (el mismo de la impresión de HCE en la PC)
+async function hisOficial(rep, f, paraImprimir) {
+	if (!rep.lista.length) return alert('No hay atenciones para ese día y turno.');
+	const atenciones = [];
+	const cache = new Map();
+	for (const { r } of rep.lista) {
+		let p = cache.get(r[1]);
+		if (!p) { p = await api.leerPaciente(r[1]); cache.set(r[1], p); }
+		const c = p?.con.find(x => x.id === r[0]);
+		if (p && c) atenciones.push({ p, c });
+	}
+	atenciones.sort((a, b) => `${a.c.f} ${a.c.h || ''}`.localeCompare(`${b.c.f} ${b.c.h || ''}`) || a.c.id - b.c.id);
+	const medicoU = api.S.usuarios.find(u => 'i' + u.id === f.medicoDia);
+	const doc = await hisOficialPdf(atenciones, medicoU?.sello || null);
+	await api.registrar(paraImprimir ? 'HIS oficial (impreso)' : 'HIS oficial', rep.filtro.join(' · '), []);
+	api.entregarArchivo(doc.output('blob'), nombreArchivo('HIS', f.dia, medicoU ? api.nombreUsuario(medicoU) : '', 'pdf'),
+		paraImprimir ? 'HIS listo: ábralo y elija Imprimir' : 'HIS en formato oficial');
+}
+
 async function compartirImagen(g, rep) {
 	const lienzo = dibujar({ ...g, titulo: `${g.titulo} · ${rep.filtro[0]}` }, 900, 2);
 	const blob = await aBlob(lienzo);
@@ -528,7 +597,7 @@ async function compartirExcel(rep) {
 	for (const t of rep.tablas.filter(t => t.filas.length)) {
 		lineas.push(celda(t.titulo), t.cab.map(celda).join(';'), ...t.filas.map(f => f.map(celda).join(';')), '');
 	}
-	for (const g of rep.graficos.filter(tiene)) {
+	for (const g of rep.graficos.filter(g => tiene(g) && !g.mapa && !rep.ocultarTablas)) {
 		lineas.push(celda(`Gráfico: ${g.titulo}`));
 		if (g.series) lineas.push(['', ...g.series.map(s => s.nombre)].map(celda).join(';'), ...g.datos.map(d => [d[0], ...d[1]].map(celda).join(';')));
 		else lineas.push(...g.datos.map(d => [d[0], d[1]].map(celda).join(';')));

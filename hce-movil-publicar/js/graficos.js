@@ -2,7 +2,7 @@
 // Tipos: barras (horizontales), columnas, linea, torta (dona), grupos y apiladas (varias series).
 
 export const COLORES = ['#1d4e89', '#2f9e8f', '#e0a43a', '#c0504d', '#7b5ea7', '#4f8fd6', '#8a9a5b', '#d97a3c', '#5b6b7a', '#b5487a', '#3c7d3a', '#9c6b30'];
-export const NOMBRE_TIPO = { barras: 'Barras', columnas: 'Columnas', linea: 'Línea', torta: 'Dona', grupos: 'Agrupado', apiladas: 'Apilado' };
+export const NOMBRE_TIPO = { barras: 'Barras', columnas: 'Columnas', linea: 'Línea', torta: 'Dona', grupos: 'Agrupado', apiladas: 'Apilado', mapa: 'Mapa' };
 
 const FUENTE = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 const TINTA = '#1b2430', GRIS = '#5f6b7a', REJILLA = '#e6eaf0', FONDO_BARRA = '#eef2f7';
@@ -40,11 +40,13 @@ function agruparOtros(datos, max = 8) {
 }
 
 export function tiene(g) {
+	if (g.mapa) return g.mapa.valores.some(f => f.some(v => v > 0));
 	return g.series ? g.datos.some(d => d[1].some(v => v > 0)) : g.datos.some(d => d[1] > 0);
 }
 
 // Dibuja el gráfico en un lienzo nuevo. ancho en píxeles CSS; escala para nitidez.
 export function dibujar(g, ancho = 600, escala = 2) {
+	if (g.mapa) return mapaCalor(g, ancho, escala);
 	const tipo = g.tipo || 'barras';
 	const multi = !!g.series;
 	const titulo = g.titulo ? 30 : 6, margen = 14;
@@ -309,6 +311,54 @@ function linea(ctx, datos, z, g) {
 	ctx.textAlign = 'center';
 	ctx.fillText(`máx. ${num(max)}`, Math.min(Math.max(pts[iMax][0], e.x0 + 30), e.x0 + e.w - 30), Math.max(pts[iMax][1] - 12, e.y0 + 4));
 	ctx.textAlign = 'left';
+}
+
+// Mapa de calor (filas × columnas): el color más intenso es la mayor cantidad.
+function mapaCalor(g, ancho, escala) {
+	const { filas, columnas, valores } = g.mapa;
+	const titulo = g.titulo ? 30 : 6, margen = 14;
+	const tmp = document.createElement('canvas').getContext('2d');
+	tmp.font = `11px ${FUENTE}`;
+	const rot = Math.min(ancho * 0.3, Math.max(...filas.map(f => tmp.measureText(f).width)) + 10);
+	const celdaW = (ancho - 2 * margen - rot) / columnas.length;
+	const celdaH = Math.max(18, Math.min(30, celdaW * 1.1));
+	const cabecera = celdaW < 22 ? 30 : 18;
+	const alto = titulo + cabecera + filas.length * celdaH + margen;
+	const c = document.createElement('canvas');
+	c.width = Math.round(ancho * escala); c.height = Math.round(alto * escala);
+	c.style.width = '100%'; c.style.aspectRatio = `${ancho} / ${alto}`;
+	const ctx = c.getContext('2d');
+	ctx.scale(escala, escala);
+	ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, ancho, alto);
+	ctx.textBaseline = 'middle';
+	if (g.titulo) { ctx.fillStyle = TINTA; ctx.font = `600 15px ${FUENTE}`; texto(ctx, g.titulo, margen, 16, ancho - 2 * margen); }
+	const max = Math.max(1, ...valores.flat());
+	const x0 = margen + rot, y0 = titulo + cabecera;
+	ctx.font = `10px ${FUENTE}`;
+	columnas.forEach((t, j) => {
+		const x = x0 + celdaW * (j + 0.5);
+		ctx.fillStyle = GRIS;
+		if (cabecera > 18) { ctx.save(); ctx.translate(x, y0 - 4); ctx.rotate(-Math.PI / 3); ctx.textAlign = 'left'; ctx.fillText(t, 0, 0); ctx.restore(); }
+		else { ctx.textAlign = 'center'; texto(ctx, t, x, y0 - 9, celdaW); }
+	});
+	ctx.textAlign = 'left';
+	filas.forEach((t, i) => {
+		const y = y0 + celdaH * i;
+		ctx.fillStyle = TINTA; ctx.font = `11px ${FUENTE}`; ctx.textAlign = 'right';
+		texto(ctx, t, x0 - 6, y + celdaH / 2, rot - 8);
+		ctx.textAlign = 'left';
+		valores[i].forEach((v, j) => {
+			const k = v / max;
+			ctx.fillStyle = v ? `rgba(29,78,137,${0.12 + 0.88 * k})` : '#f4f6f9';
+			ctx.fillRect(x0 + celdaW * j + 1, y + 1, celdaW - 2, celdaH - 2);
+			if (v && celdaW >= 16) {
+				ctx.fillStyle = k > 0.55 ? '#fff' : TINTA; ctx.font = `600 ${celdaW < 22 ? 9 : 11}px ${FUENTE}`; ctx.textAlign = 'center';
+				ctx.fillText(num(v), x0 + celdaW * (j + 0.5), y + celdaH / 2);
+				ctx.textAlign = 'left';
+			}
+		});
+	});
+	return c;
 }
 
 export function aBlob(canvas) {

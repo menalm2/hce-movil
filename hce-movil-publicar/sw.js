@@ -1,9 +1,9 @@
 // HCE Móvil sin conexión: guarda los archivos del programa (no los datos de pacientes, que están en IndexedDB).
 // Al publicar una versión nueva, cambiar VERSION para que los celulares la descarguen.
-const VERSION = 'hce-movil-1.2.0';
+const VERSION = 'hce-movil-1.4.0';
 const ARCHIVOS = [
 	'./', 'index.html', 'app.css', 'manifest.webmanifest',
-	'js/app.js', 'js/almacen.js', 'js/formato.js', 'js/pdf.js', 'js/util.js', 'js/reportes.js', 'js/graficos.js', 'js/notificables.js',
+	'js/app.js', 'js/almacen.js', 'js/formato.js', 'js/pdf.js', 'js/util.js', 'js/reportes.js', 'js/graficos.js', 'js/notificables.js', 'js/his.js', 'js/paneles.js', 'formatos/his_cab.png', 'formatos/his_det.png',
 	'vendor/jspdf.umd.min.js', 'vendor/jspdf.plugin.autotable.min.js',
 	'iconos/icono-192.png', 'iconos/icono-512.png', 'iconos/icono-mascara-512.png', 'iconos/apple-touch-icon.png',
 ];

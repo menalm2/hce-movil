@@ -8,7 +8,7 @@ import {
 import * as P from './pdf.js';
 import * as R from './reportes.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.4.0';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
@@ -196,7 +196,7 @@ async function importar(archivo, clave, avance) {
 	if (!manif) throw new ErrorArchivo('Archivo de HCE Móvil dañado.');
 	avance(1, 1, 'Guardando el índice…');
 	await A.guardarCifrado('indice', [...indice.values()]);
-	await A.guardarCifrado('est', { filas: est, cie, version });
+	await A.guardarCifrado('est', { filas: est, cie, version: manif.tipo === 'cambios' ? Math.min(version, 3) : 3 });
 	await A.guardar('estado', {
 		generado: manif.generado, tipo: manif.tipo, desde: manif.desde, establecimiento: manif.establecimiento,
 		exportadoPor: manif.exportadoPor, alcance: manif.alcance || 'todas', pc: manif.pc, config: manif.config || {}, importado: ahoraIso(),
@@ -213,10 +213,19 @@ function resumenPaciente(p) {
 
 // Fila compacta para los reportes: [consulta, paciente, fecha, hora, usuario, cmp, tipo, prioridad, [[cie, tipo]], financiador, temperatura, [medicamentos]]
 function filaEstadistica(p, c) {
-	let dx = (c.dx || []).filter(d => d[0]).map(d => [d[0], d[2] || '']);
+	// Como en las estadísticas de HCE, los códigos de prioridad (9928…) no son diagnósticos
+	let dx = (c.dx || []).filter(d => d[0] && !esCodigoPrioridad(d[0])).map(d => [d[0], d[2] || '']);
 	if (!dx.length && c.ciea) dx = (c.ciea.toUpperCase().match(/[A-Z]\d{2}(\.\d{1,2})?/g) || []).map(x => [x, '']);
 	const meds = (c.rec?.items || []).map(i => (i[0] || '').trim()).filter(Boolean);
-	return [c.id, p.id, c.f, c.h || '', c.u ?? null, c.uc || '', c.tipo ?? null, c.pri ?? null, dx, c.fin ?? null, c.v?.t ?? null, meds];
+	const pri = c.pri || prioridadDeCodigos(c.dx) || null;
+	return [c.id, p.id, c.f, c.h || '', c.u ?? null, c.uc || '', c.tipo ?? null, pri, dx, c.fin ?? null, c.v?.t ?? null, meds, c.dest ?? null, c.sal ?? null, c.pe ?? null];
+}
+
+const esCodigoPrioridad = c => String(c).trim().startsWith('9928');
+// Códigos de prioridad de HCE: 99285.01 I, 99284.01 II, 99282 III, 99281 IV
+function prioridadDeCodigos(dx) {
+	const c = (dx || []).map(d => String(d[0]).trim()).find(esCodigoPrioridad);
+	return { '99285.01': 1, '99285': 1, '99284.01': 2, '99284': 2, '99283': 3, '99282': 3, '99281': 4 }[c] || null;
 }
 
 function pantallaIngreso(mensaje) {
@@ -265,6 +274,8 @@ async function recargarDatos() {
 	S.porId = new Map(S.indice.map(p => [p.id, p]));
 	const e = (await A.leerCifrado('est')) || { filas: [], cie: {} };
 	S.est = e.filas;
+	// Archivos importados antes: se quitan las prioridades de los diagnósticos
+	for (const r of S.est) if (r[8].some(d => esCodigoPrioridad(d[0]))) { r[7] = r[7] || prioridadDeCodigos(r[8]); r[8] = r[8].filter(d => !esCodigoPrioridad(d[0])); }
 	S.cie = e.cie;
 	S.estVersion = e.version || 1;
 	S.soloMias = !!S.usuario && !puede('verOtros');
@@ -589,6 +600,7 @@ function registrarServiceWorker() {
 
 R.configurar({
 	S, puede, nombreMedico, nombreUsuario, registrar, contexto, entregarArchivo,
+	leerPaciente: id => A.leerPaciente(id),
 	pantallaPaciente: id => pantallaPaciente(id, 'reportes'),
 	refrescar: () => pantallaPrincipal('reportes'),
 });
