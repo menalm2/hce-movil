@@ -420,9 +420,14 @@ const CALCULOS = {
 		const tot = i => tabla.reduce((a, x) => a + x[i], 0);
 		const etapaVida = [['Niño (0–11)', 0, 2], ['Adolescente (12–17)', 3, 3], ['Joven (18–29)', 4, 4], ['Adulto (30–59)', 5, 5], ['Adulto mayor (60+)', 6, 6]]
 			.map(([t, a, b]) => [t, tabla.slice(a, b + 1).reduce((s, x) => s + x[1] + x[2] + x[3], 0)]);
+		// Etapas de vida del MINSA, por sexo, para la pirámide
+		const piramide = [['0-11 años', 0, 2], ['12-17 años', 3, 3], ['18-29 años', 4, 4], ['30-59 años', 5, 5], ['60 años a +', 6, 6]]
+			.map(([t, a, b]) => [t, [tabla.slice(a, b + 1).reduce((s, x) => s + x[1], 0), tabla.slice(a, b + 1).reduce((s, x) => s + x[2], 0)]]);
 		return {
 			resumen: [['Atenciones', lista.length], ['Masculino', tot(1)], ['Femenino', tot(2)], ['Sin edad o sexo', sinDato + tot(3)]],
 			graficos: [
+				{ titulo: 'Pirámide por edad y sexo (etapas de vida MINSA)', tipo: 'piramide', tipos: ['piramide', 'grupos', 'grupos3d'],
+					series: [{ nombre: 'Masculino', color: '#2460aa' }, { nombre: 'Femenino', color: '#ce3aba' }], datos: piramide },
 				{ titulo: 'Atenciones por edad y sexo', tipo: 'grupos', series: [{ nombre: 'Masculino', color: '#1d4e89' }, { nombre: 'Femenino', color: '#c0504d' }], datos: tabla.map(x => [x[0], [x[1], x[2]]]) },
 				{ titulo: 'Por etapa de vida', tipo: 'torta', datos: etapaVida },
 				{ titulo: 'Por sexo', tipo: 'torta', datos: [['Masculino', tot(1)], ['Femenino', tot(2)]], colorDe: k => (k === 'Masculino' ? '#1d4e89' : '#c0504d') },

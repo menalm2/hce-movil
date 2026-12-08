@@ -2,7 +2,7 @@
 // Tipos: barras (horizontales), columnas, linea, torta (dona), grupos y apiladas (varias series).
 
 export const COLORES = ['#1d4e89', '#2f9e8f', '#e0a43a', '#c0504d', '#7b5ea7', '#4f8fd6', '#8a9a5b', '#d97a3c', '#5b6b7a', '#b5487a', '#3c7d3a', '#9c6b30'];
-export const NOMBRE_TIPO = { barras: 'Barras', columnas: 'Columnas', linea: 'Línea', torta: 'Dona', grupos: 'Agrupado', apiladas: 'Apilado', mapa: 'Mapa',
+export const NOMBRE_TIPO = { barras: 'Barras', columnas: 'Columnas', linea: 'Línea', torta: 'Dona', grupos: 'Agrupado', apiladas: 'Apilado', mapa: 'Mapa', piramide: 'Pirámide',
 	barras3d: 'Barras 3D', columnas3d: 'Columnas 3D', torta3d: 'Dona 3D', grupos3d: 'Agrupado 3D', apiladas3d: 'Apilado 3D' };
 
 const FUENTE = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
@@ -48,6 +48,7 @@ export function tiene(g) {
 // Dibuja el gráfico en un lienzo nuevo. ancho en píxeles CSS; escala para nitidez.
 export function dibujar(g, ancho = 600, escala = 2) {
 	if (g.mapa) return mapaCalor(g, ancho, escala);
+	if (g.tipo === 'piramide') return piramide(g, ancho, escala);
 	// Las variantes 3D usan el mismo trazado con profundidad
 	const en3d = /3d$/.test(g.tipo || '');
 	const tipo = (g.tipo || 'barras').replace(/3d$/, '');
@@ -457,4 +458,86 @@ function mapaCalor(g, ancho, escala) {
 
 export function aBlob(canvas) {
 	return new Promise(ok => canvas.toBlob(ok, 'image/png'));
+}
+
+// Pirámide por edad y sexo, como los tableros del MINSA: tarjetas de totales F y M arriba; por cada grupo, masculino
+// hacia la izquierda (azul) y femenino hacia la derecha (magenta) desde un eje central, con la cifra en la barra y una
+// figura de hombre y otra de mujer a los lados. g.datos = [[grupo, [masculino, femenino]], …].
+const PIR_M = '#2460aa', PIR_F = '#ce3aba';
+function piramide(g, ancho, escala) {
+	const titulo = g.titulo ? 30 : 6, margen = 12, tarjeta = 56, filaAlto = 40;
+	const datos = g.datos;
+	const alto = titulo + tarjeta + 22 + datos.length * filaAlto + margen;
+	const c = document.createElement('canvas');
+	c.width = Math.round(ancho * escala); c.height = Math.round(alto * escala);
+	c.style.width = '100%'; c.style.aspectRatio = `${ancho} / ${alto}`;
+	const ctx = c.getContext('2d');
+	ctx.scale(escala, escala);
+	ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, ancho, alto);
+	ctx.textBaseline = 'middle';
+	if (g.titulo) { ctx.fillStyle = TINTA; ctx.font = `600 15px ${FUENTE}`; texto(ctx, g.titulo, margen, 16, ancho - 2 * margen); }
+	if (!tiene(g)) { ctx.fillStyle = GRIS; ctx.font = `13px ${FUENTE}`; ctx.fillText('Sin datos en el período.', margen, titulo + 10); return c; }
+	const totM = datos.reduce((a, d) => a + (d[1][0] || 0), 0), totF = datos.reduce((a, d) => a + (d[1][1] || 0), 0);
+	// Tarjetas F y M (ancho proporcional)
+	const anchoT = Math.min(ancho * 0.62, 420), minimo = 92;
+	let wF = Math.max(minimo, anchoT * totF / Math.max(1, totF + totM)), wM = Math.max(minimo, anchoT - wF);
+	let x = margen; const y0 = titulo + 4;
+	for (const [letra, total, color, w] of [['F', totF, PIR_F, wF], ['M', totM, PIR_M, wM]]) {
+		ctx.fillStyle = color; ctx.fillRect(x, y0, w, tarjeta);
+		ctx.fillStyle = '#fff'; ctx.font = `700 15px ${FUENTE}`; ctx.fillText(letra, x + 9, y0 + 15);
+		ctx.font = `14px ${FUENTE}`; texto(ctx, total.toLocaleString('es-PE'), x + 9, y0 + 39, w - 14);
+		x += w + 3;
+	}
+	// Leyenda
+	ctx.font = `12px ${FUENTE}`;
+	let xl = x + 14;
+	for (const [t, color] of [['F', PIR_F], ['M', PIR_M]]) {
+		if (xl + 40 > ancho) break;
+		ctx.fillStyle = color; ctx.beginPath(); ctx.arc(xl + 6, y0 + tarjeta / 2, 6, 0, 2 * Math.PI); ctx.fill();
+		ctx.fillStyle = TINTA; ctx.fillText(t, xl + 16, y0 + tarjeta / 2); xl += 42;
+	}
+	// Cuerpo
+	const arriba = y0 + tarjeta + 18;
+	const etq = Math.min(92, ancho * 0.2), fig = ancho < 500 ? 0 : 46;
+	const izq = margen + etq + fig, der = ancho - margen - fig;
+	const centro = (izq + der) / 2, mitad = (der - izq) / 2 - 4;
+	const max = Math.max(1, ...datos.map(d => Math.max(d[1][0] || 0, d[1][1] || 0)));
+	datos.forEach((d, i) => {
+		const y = arriba + i * filaAlto, h = filaAlto * 0.72, yb = y + (filaAlto - h) / 2;
+		ctx.fillStyle = TINTA; ctx.font = `13px ${FUENTE}`; ctx.textAlign = 'left'; texto(ctx, d[0], margen, y + filaAlto / 2, etq - 4);
+		const [m, f] = [d[1][0] || 0, d[1][1] || 0];
+		const wm = mitad * m / max, wf = mitad * f / max;
+		ctx.fillStyle = PIR_M; ctx.fillRect(centro - wm, yb, Math.max(wm, 1), h);
+		ctx.fillStyle = PIR_F; ctx.fillRect(centro, yb, Math.max(wf, 1), h);
+		ctx.font = `700 12px ${FUENTE}`;
+		for (const [v, w, izquierda] of [[m, wm, true], [f, wf, false]]) {
+			const t = v.toLocaleString('es-PE'), tw = ctx.measureText(t).width + 10;
+			if (w >= tw) { ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t, izquierda ? centro - w / 2 : centro + w / 2, y + filaAlto / 2); }
+			else { ctx.fillStyle = GRIS; ctx.textAlign = izquierda ? 'right' : 'left'; ctx.fillText(t, izquierda ? centro - w - 4 : centro + w + 4, y + filaAlto / 2); }
+		}
+		ctx.textAlign = 'left';
+	});
+	ctx.strokeStyle = TINTA; ctx.lineWidth = 1.2;
+	ctx.beginPath(); ctx.moveTo(centro, arriba - 4); ctx.lineTo(centro, arriba + datos.length * filaAlto + 4); ctx.stroke();
+	if (fig) {
+		const yf = arriba + datos.length * filaAlto / 2, tam = Math.min(filaAlto * 1.7, 74);
+		persona(ctx, margen + etq + fig / 2, yf, tam, PIR_M, false);
+		persona(ctx, ancho - margen - fig / 2, yf, tam, PIR_F, true);
+	}
+	return c;
+}
+
+function persona(ctx, x, y, alto, color, mujer) {
+	const u = alto / 10;
+	ctx.fillStyle = color; ctx.strokeStyle = color; ctx.globalAlpha = 0.85;
+	ctx.beginPath(); ctx.arc(x, y - 3.9 * u, 1.1 * u, 0, 2 * Math.PI); ctx.fill();
+	ctx.beginPath();
+	if (mujer) { ctx.moveTo(x - 1.1 * u, y - 2.5 * u); ctx.lineTo(x + 1.1 * u, y - 2.5 * u); ctx.lineTo(x + 2.1 * u, y + 1.4 * u); ctx.lineTo(x - 2.1 * u, y + 1.4 * u); ctx.closePath(); }
+	else ctx.rect(x - 1.2 * u, y - 2.6 * u, 2.4 * u, 4.2 * u);
+	ctx.fill();
+	ctx.lineWidth = 0.8 * u; ctx.lineCap = 'round';
+	for (const [x1, y1, x2, y2] of [[-1.4, -2.1, -1.9, 0.6], [1.4, -2.1, 1.9, 0.6], [-0.6, 1.6, -0.6, 4.8], [0.6, 1.6, 0.6, 4.8]]) {
+		ctx.beginPath(); ctx.moveTo(x + x1 * u, y + y1 * u); ctx.lineTo(x + x2 * u, y + y2 * u); ctx.stroke();
+	}
+	ctx.globalAlpha = 1;
 }
