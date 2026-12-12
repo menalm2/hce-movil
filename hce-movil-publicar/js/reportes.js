@@ -317,10 +317,10 @@ const CALCULOS = {
 		const semanas = [...sem].sort((a, b) => a[0].localeCompare(b[0]));
 		const dx = ordenar(contar(feb, cies)).map(([k, n]) => [`${k} ${descCie(k)}`, n]);
 		const codigos = r => cies(r).join(', ');
-		const fila = (r, p, c) => [`${fechaCorta(r[2])} ${r[3]}`.trim(), p?.hc ?? '', p?.doc ?? '', nombrePac(p), edadBreve(p?.nac, r[2]), direccion(p), String(r[10]), c ? tratamientoBreve(c) : '', codigos(r)];
-		const tabla = { titulo: 'Atenciones febriles', cab: COLUMNAS.map(x => x[0]), filas: feb.map(r => fila(r, paciente(r))),
+		const fila = (r, p, c, i) => [i + 1, `${fechaCorta(r[2])} ${r[3]}`.trim(), p?.hc ?? '', p?.doc ?? '', nombrePac(p), edadBreve(p?.nac, r[2]), direccion(p), String(r[10]), c ? tratamientoBreve(c) : '', codigos(r)];
+		const tabla = { titulo: 'Atenciones febriles', cab: COLUMNAS.map(x => x[0]), filas: feb.map((r, i) => fila(r, paciente(r), null, i)),
 			// Para el texto de WhatsApp: sin documento, dirección ni tratamiento
-			texto: feb.map(r => { const p = paciente(r); return [fechaCorta(r[2]), r[3], p?.hc ?? '', nombrePac(p), `${r[10]} °C`, codigos(r)]; }) };
+			texto: feb.map((r, i) => { const p = paciente(r); return [`${i + 1}. ${fechaCorta(r[2])}`, r[3], p?.hc ?? '', nombrePac(p), `${r[10]} °C`, codigos(r)]; }) };
 		let completo = null;
 		return {
 			resumen: [['Atenciones', lista.length], ['Febriles (38 °C a más)', feb.length], ['De 38 a menos de 39 °C', feb.length - a39], ['De 39 °C a más', a39], ['Proporción de febriles', pct(feb.length, lista.length)]],
@@ -335,7 +335,7 @@ const CALCULOS = {
 				for (const [i, r] of feb.entries()) {
 					if (!fichas.has(r[1])) fichas.set(r[1], await api.leerPaciente(r[1]));
 					const p = fichas.get(r[1]);
-					if (p) tabla.filas[i] = fila(r, p, p.con.find(c => c.id === r[0]));
+					if (p) tabla.filas[i] = fila(r, p, p.con.find(c => c.id === r[0]), i);
 				}
 			})(),
 			// El mismo formato de «Resumen con gráficos» de HCE en la PC

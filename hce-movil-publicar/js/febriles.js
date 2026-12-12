@@ -4,7 +4,7 @@ import { edadPartes, fechaCorta } from './util.js';
 
 const AZUL = [27, 75, 135], VERDE = [42, 157, 143], PISTA = [234, 239, 244], LINEA = [160, 166, 173], GRIS = [90, 98, 107];
 const X0 = 8, ANCHO = 281, FONDO = 200, MIN_FILA = 3.9;
-export const COLUMNAS = [['Fecha y hora', 22], ['Nº Hist.', 13], ['Nro. DNI', 14], ['Apellidos y Nombre', 51], ['Edad', 13], ['Dirección', 57], ['T°', 8], ['Tratamiento', 70], ['Diagnóstico', 33]];
+export const COLUMNAS = [['N°', 6], ['Fecha y hora', 21], ['Nº Hist.', 12], ['Nro. DNI', 14], ['Apellidos y Nombre', 51], ['Edad', 12], ['Dirección', 57], ['T°', 7], ['Tratamiento', 69], ['Diagnóstico', 32]];
 
 // Solo años; en menores de un año, meses (o días en el primer mes)
 export function edadBreve(nac, f) {
@@ -48,7 +48,7 @@ function dona(n38, n39) {
 	return c.toDataURL('image/png');
 }
 
-// d: { atenciones, n38, n39, dx: [[código y nombre, casos]], semanas: [[rótulo, casos]], filas: [[…9 columnas]], filtro: [líneas] }
+// d: { atenciones, n38, n39, dx: [[código y nombre, casos]], semanas: [[rótulo, casos]], filas: [[…10 columnas]], filtro: [líneas] }
 export function febrilesPdf(d, ctx) {
 	const { jsPDF } = window.jspdf;
 	const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
