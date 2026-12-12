@@ -5,6 +5,7 @@ import { h, poner, vaciar, hoyTexto, fechaCorta, primerDiaMes, sumarDias, edadPa
 import { NOTIFICABLES } from './notificables.js';
 import { dibujar, aBlob, tiene, NOMBRE_TIPO } from './graficos.js';
 import { hisOficialPdf, turnoHis } from './his.js';
+import { febrilesPdf, edadBreve, tratamientoBreve, direccion, COLUMNAS } from './febriles.js';
 import { grabarVideo, puedeVideo } from './video.js';
 import { PANELES, grafico as graficoPanel, indicadores, tablaDe, grabada, interrumpida, PRIORIDAD } from './paneles.js';
 
@@ -108,6 +109,8 @@ function vistaReporte(c, id) {
 		rep.apaisado = def.apaisado;
 		rep.id = def.id;
 		mostrar(salida, rep);
+		// Datos que están en la ficha de cada paciente (dirección, tratamiento): se leen después y se vuelve a pintar
+		if (rep.completar) rep.completar().then(() => { if (salida.isConnected && salida.reporte === rep) { vaciar(salida); mostrar(salida, rep); } }).catch(e => console.error(e));
 		poner(acciones,
 			def.id === 'his' ? [
 				h('button', { class: 'primario', onclick: () => hisOficial(rep, f, false) }, 'HIS oficial (PDF)'),
@@ -171,6 +174,8 @@ function filas(def, f) {
 
 // Códigos de prioridad de emergencia (no son diagnósticos)
 const esPrioridadHis = c => /^9928[1-5](\.01)?$/.test((c || '').trim());
+// Solo CIE-10 (letra y dos cifras): fuera los procedimientos (99199.11, 90471) y las actividades del HIS (C0011)
+const esCie10 = c => /^[A-Z]\d{2}/i.test(c) && !/^C\d{4}$/i.test(c);
 const contar = (filas, fn) => { const m = new Map(); for (const r of filas) for (const k of [].concat(fn(r))) if (k != null && k !== '') m.set(k, (m.get(k) || 0) + 1); return m; };
 const ordenar = m => [...m].sort((a, b) => b[1] - a[1]);
 const pct = (n, t) => t ? `${Math.round(1000 * n / t) / 10} %` : '';
@@ -308,14 +313,33 @@ const CALCULOS = {
 		const a39 = feb.filter(r => r[10] >= 39).length;
 		const sem = new Map();
 		for (const r of feb) { const s = semanaEpi(r[2]); const k = `${s.anio}-${dos(s.semana)}`; sem.set(k, [`SE ${s.semana}-${s.anio}`, ((sem.get(k) || [])[1] || 0) + 1]); }
+		const cies = r => [...new Set(r[8].map(d => String(d[0]).trim()).filter(esCie10))];
+		const semanas = [...sem].sort((a, b) => a[0].localeCompare(b[0]));
+		const dx = ordenar(contar(feb, cies)).map(([k, n]) => [`${k} ${descCie(k)}`, n]);
+		const codigos = r => cies(r).join(', ');
+		const fila = (r, p, c) => [`${fechaCorta(r[2])} ${r[3]}`.trim(), p?.hc ?? '', p?.doc ?? '', nombrePac(p), edadBreve(p?.nac, r[2]), direccion(p), String(r[10]), c ? tratamientoBreve(c) : '', codigos(r)];
+		const tabla = { titulo: 'Atenciones febriles', cab: COLUMNAS.map(x => x[0]), filas: feb.map(r => fila(r, paciente(r))),
+			// Para el texto de WhatsApp: sin documento, dirección ni tratamiento
+			texto: feb.map(r => { const p = paciente(r); return [fechaCorta(r[2]), r[3], p?.hc ?? '', nombrePac(p), `${r[10]} °C`, codigos(r)]; }) };
+		let completo = null;
 		return {
 			resumen: [['Atenciones', lista.length], ['Febriles (38 °C a más)', feb.length], ['De 38 a menos de 39 °C', feb.length - a39], ['De 39 °C a más', a39], ['Proporción de febriles', pct(feb.length, lista.length)]],
 			graficos: [
 				{ titulo: 'Febriles por temperatura', tipo: 'torta', datos: [['38 a < 39 °C', feb.length - a39], ['39 °C a más', a39]] },
-				sem.size > 1 ? { titulo: 'Febriles por semana epidemiológica', tipo: 'columnas', temporal: true, datos: [...sem].sort().map(x => x[1]) } : null,
-				{ titulo: 'Diagnósticos en febriles', tipo: 'barras', datos: ordenar(contar(feb, r => r[8].map(d => d[0]))).slice(0, 8).map(([k, n]) => [`${k} ${descCie(k)}`, n]) },
+				sem.size > 1 ? { titulo: 'Febriles por semana epidemiológica', tipo: 'columnas', temporal: true, datos: semanas.map(x => x[1]) } : null,
+				{ titulo: 'Diagnósticos en febriles', tipo: 'barras', datos: dx.slice(0, 8) },
 			].filter(Boolean),
-			tablas: [{ titulo: 'Atenciones febriles', cab: ['Fecha', 'Hora', 'HC', 'Paciente', 'T° °C', 'Diagnósticos'], filas: feb.map(r => { const p = paciente(r); return [fechaCorta(r[2]), r[3], p?.hc ?? '', nombrePac(p), String(r[10]), r[8].map(d => d[0]).join(', ')]; }), derecha: [4] }],
+			tablas: [tabla],
+			completar: () => completo ??= (async () => {
+				const fichas = new Map();
+				for (const [i, r] of feb.entries()) {
+					if (!fichas.has(r[1])) fichas.set(r[1], await api.leerPaciente(r[1]));
+					const p = fichas.get(r[1]);
+					if (p) tabla.filas[i] = fila(r, p, p.con.find(c => c.id === r[0]));
+				}
+			})(),
+			// El mismo formato de «Resumen con gráficos» de HCE en la PC
+			pdf: (rep, ctx) => febrilesPdf({ atenciones: lista.length, n38: feb.length - a39, n39: a39, dx: dx.slice(0, 6), semanas: semanas.map(x => x[1]), filas: tabla.filas, filtro: rep.filtro }, ctx),
 		};
 	},
 
@@ -510,6 +534,7 @@ const CALCULOS = {
 // ---------- Pantalla ----------
 
 function mostrar(salida, rep) {
+	salida.reporte = rep;
 	poner(salida,
 		h('p', { class: 'nota' }, rep.filtro.join(' · ')),
 		rep.resumen ? h('div', { class: 'cifras' }, rep.resumen.map(([t, n]) => h('div', null, h('b', null, typeof n === 'number' ? numero(n) : n), h('small', null, t)))) : null,
@@ -610,13 +635,15 @@ async function compartirImagen(g, rep) {
 }
 
 async function compartirPdf(rep) {
-	const doc = reportePdf(rep, api.contexto());
+	await rep.completar?.();
+	const doc = rep.pdf ? rep.pdf(rep, api.contexto()) : reportePdf(rep, api.contexto());
 	await api.registrar(rep.titulo, rep.filtro.join(' · '), []);
 	api.entregarArchivo(doc.output('blob'), nombreArchivo(rep.titulo, rep.filtro[0], 'pdf'), `${rep.titulo} en PDF`);
 }
 
 // Excel: CSV con separador «;» que Excel abre directo (con tildes gracias al BOM).
 async function compartirExcel(rep) {
+	await rep.completar?.();
 	const celda = v => { let t = String(v ?? '').replace(/\n/g, ' / '); if (/^\d{1,3}(,\d{3})+$/.test(t)) t = t.replace(/,/g, ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 	const lineas = ['sep=;', celda(rep.titulo), ...rep.filtro.map(celda), ''];
 	if (rep.resumen) { for (const [t, n] of rep.resumen) lineas.push([t, n].map(celda).join(';')); lineas.push(''); }
@@ -641,7 +668,7 @@ async function compartirTexto(rep) {
 	const t = rep.tablas.find(x => x.filas.length && !x.ancha);
 	if (t) {
 		l.push('', `*${t.titulo}*`);
-		for (const f of t.filas.slice(0, 12)) l.push(f.map(v => String(v ?? '').replace(/\n/g, ' ')).filter(Boolean).join(' · '));
+		for (const f of (t.texto || t.filas).slice(0, 12)) l.push(f.map(v => String(v ?? '').replace(/\n/g, ' ')).filter(Boolean).join(' · '));
 		if (t.filas.length > 12) l.push(`… y ${t.filas.length - 12} más (ver PDF).`);
 	}
 	l.push('', `HCE Móvil · datos al ${fechaCorta(api.contexto().datosAl)}`);
@@ -660,8 +687,10 @@ function nombreArchivo(...partes) {
 }
 
 async function imprimir(rep) {
+	await rep.completar?.();
 	await api.registrar(`${rep.titulo} (impreso)`, rep.filtro.join(' · '), []);
 	const ctx = api.contexto();
+	if (rep.pdf) return api.entregarArchivo(rep.pdf(rep, ctx).output('blob'), nombreArchivo(rep.titulo, rep.filtro[0], 'pdf'), `${rep.titulo} listo: ábralo y elija Imprimir`);
 	const zona = document.getElementById('impresion') || document.body.appendChild(h('div', { id: 'impresion' }));
 	vaciar(zona);
 	poner(zona,

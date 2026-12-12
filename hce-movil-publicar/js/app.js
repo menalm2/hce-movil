@@ -2,13 +2,13 @@
 import * as A from './almacen.js';
 import { leerArchivo, verificarClave, ErrorArchivo } from './formato.js';
 import {
-	h, poner, vaciar, normalizar, hoyTexto, fechaCorta, fechaHora, ahoraIso, primerDiaMes, edadTexto, turnoDe, TURNOS, TURNO_CORTO, TIPOS,
+	fechaTexto, h, poner, vaciar, normalizar, hoyTexto, fechaCorta, fechaHora, ahoraIso, primerDiaMes, edadTexto, turnoDe, TURNOS, TURNO_CORTO, TIPOS,
 	FINANCIADOR, DESTINO, TIPO_DOC, prioridadTexto, sexoTexto, nombreUsuario, semanaEpi, sumarDias, mb, numero,
 } from './util.js';
 import * as P from './pdf.js';
 import * as R from './reportes.js';
 
-export const VERSION = '1.8.0';
+export const VERSION = '1.9.0';
 const raiz = document.getElementById('app');
 
 const CONFIG_INICIAL = {
@@ -42,7 +42,38 @@ async function iniciar() {
 	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revisarInactividad(); });
 	if (!S.estado) return pantallaBienvenida();
 	S.usuarios = (await A.leerCifrado('usuarios')) || [];
-	pantallaIngreso();
+	const u = await usuarioDeConfianza();
+	if (u) await entrar(u); else pantallaIngreso();
+}
+
+// ---------- «Confiar en este dispositivo» ----------
+// Durante 30 días no se pide la clave. No se guarda la clave: solo el usuario, el vencimiento y su hash, cifrados con la llave de este celular.
+const DIAS_CONFIANZA = 30;
+async function usuarioDeConfianza() {
+	S.confianza = null;
+	let c = null;
+	try { c = await A.leerCifrado('confianza'); } catch { /* ilegible: se pide la clave */ }
+	if (!c) return null;
+	const u = S.usuarios.find(x => x.id === c.id);
+	// Deja de valer si venció, si el reloj se atrasó o si en HCE cambió la clave o se deshabilitó al usuario
+	if (!u || !u.habilitado || !u.hash || u.hash !== c.hash || !(Date.now() >= c.desde && Date.now() < c.hasta)) { await quitarConfianza(); return null; }
+	S.confianza = c;
+	return u;
+}
+async function confiar(u) {
+	const desde = Date.now();
+	S.confianza = { id: u.id, hash: u.hash, desde, hasta: desde + DIAS_CONFIANZA * 864e5 };
+	await A.guardarCifrado('confianza', S.confianza);
+}
+async function quitarConfianza() { S.confianza = null; await A.quitar('confianza'); }
+const confianzaHasta = () => fechaCorta(fechaTexto(new Date(S.confianza.hasta)));
+
+async function entrar(u) {
+	S.usuario = u;
+	S.rol = rolDe(u);
+	S.ultima = Date.now();
+	await recargarDatos();
+	pantallaPrincipal('buscar');
 }
 
 async function cargarConfig() {
@@ -72,6 +103,11 @@ function nombreMedico(c) {
 
 function revisarInactividad() {
 	if (!S.usuario) return;
+	if (S.confianza) {
+		if (Date.now() < S.confianza.hasta) return;
+		quitarConfianza();
+		return cerrarSesion('Pasaron 30 días: escriba su clave otra vez.');
+	}
 	if (Date.now() - S.ultima > S.config.bloqueoMin * 60000) cerrarSesion('Sesión cerrada por inactividad.');
 }
 
@@ -137,6 +173,8 @@ function pantallaImportar(volver) {
 			S.estado = await A.leer('estado');
 			S.usuarios = (await A.leerCifrado('usuarios')) || [];
 			const msg = `Importación ${r.tipo === 'cambios' ? 'de cambios ' : ''}lista: ${numero(r.pacientes)} pacientes, ${numero(r.consultas)} atenciones, ${numero(r.medios)} archivos. Ya puede borrar el archivo de WhatsApp, correo o descargas.`;
+			// Si en HCE cambió la clave o se deshabilitó al usuario, el celular deja de ser de confianza
+			if (S.usuario && S.confianza && !(await usuarioDeConfianza())) return cerrarSesion(msg + ' Su clave o su acceso cambió en HCE: ingrese otra vez.');
 			if (S.usuario) { await recargarDatos(); pantallaPrincipal('mas', msg); }
 			else pantallaIngreso(msg);
 		} catch (e) {
@@ -239,7 +277,10 @@ function pantallaIngreso(mensaje) {
 	const clave = h('input', { type: 'password', placeholder: 'Clave de HCE', autocomplete: 'current-password' });
 	const estado = h('p', { class: 'estado' }, mensaje || '');
 	const boton = h('button', { class: 'primario', type: 'submit' }, 'Ingresar');
-	const form = h('form', { class: 'pila' }, h('label', null, 'Usuario', sel), h('label', null, 'Clave', clave), boton, estado);
+	const confio = h('input', { type: 'checkbox' });
+	const form = h('form', { class: 'pila' }, h('label', null, 'Usuario', sel), h('label', null, 'Clave', clave),
+		h('label', { class: 'check' }, confio, 'Confiar en este dispositivo (no pedir la clave por 30 días)'),
+		h('p', { class: 'nota' }, 'Márquelo solo en un celular propio y con bloqueo de pantalla (huella o PIN). «Salir» lo desactiva.'), boton, estado);
 	form.addEventListener('submit', async ev => {
 		ev.preventDefault();
 		if (Date.now() < S.bloqueadoHasta) return (estado.textContent = `Demasiados intentos. Espere ${Math.ceil((S.bloqueadoHasta - Date.now()) / 1000)} segundos.`);
@@ -256,12 +297,9 @@ function pantallaIngreso(mensaje) {
 		}
 		S.intentos = 0;
 		localStorage.setItem('hce-ultimo-usuario', String(u.id));
-		S.usuario = u;
-		S.rol = rolDe(u);
-		S.ultima = Date.now();
 		estado.textContent = 'Cargando…';
-		await recargarDatos();
-		pantallaPrincipal('buscar');
+		if (confio.checked) await confiar(u); else await quitarConfianza();
+		await entrar(u);
 	});
 	marco(h('main', { class: 'centro' },
 		logo(), form,
@@ -310,7 +348,7 @@ function cabecera(volver) {
 	return h('header', { class: 'cabecera' },
 		volver ? h('button', { class: 'volver', onclick: volver, 'aria-label': 'Volver' }, '‹') : h('img', { src: 'iconos/icono-192.png', alt: '' }),
 		h('div', { class: 'titulo' }, h('b', null, nombreUsuario(S.usuario)), h('small', null, `${ROLES[S.rol]} · datos al ${fechaCorta(S.estado.generado)}`)),
-		h('button', { class: 'salir', onclick: () => cerrarSesion('Sesión cerrada.') }, 'Salir'));
+		h('button', { class: 'salir', onclick: async () => { await quitarConfianza(); cerrarSesion('Sesión cerrada.'); } }, 'Salir'));
 }
 
 // ---------- Buscar ----------
@@ -515,7 +553,7 @@ async function vistaMas(c) {
 		S.rol === 'admin' ? h('button', { class: 'peligro', onclick: borrarDatos }, 'Borrar todos los datos de este celular') : null,
 		tarjetaCompartirApp(),
 		avisoInstalacion(),
-		h('p', { class: 'nota' }, `HCE Móvil ${VERSION}. Los datos están cifrados en este celular y no se envían a Internet. La sesión se cierra tras ${S.config.bloqueoMin} minutos sin uso.`),
+		h('p', { class: 'nota' }, `HCE Móvil ${VERSION}. Los datos están cifrados en este celular y no se envían a Internet. ${S.confianza ? `Dispositivo de confianza: no pide la clave hasta el ${confianzaHasta()}. Con «Salir» la pedirá de nuevo.` : `La sesión se cierra tras ${S.config.bloqueoMin} minutos sin uso.`}`),
 	);
 	try {
 		const est = await navigator.storage?.estimate?.();
@@ -585,7 +623,7 @@ function pantallaConfiguracion() {
 			permiso('medico', 'imprimirOtros', 'Imprimir historias y recetas de otros médicos'),
 			permiso('medico', 'estOtros', 'Ver estadísticas de otros médicos y del servicio'),
 			permiso('medico', 'hisOtros', 'Ver e imprimir el registro diario (HIS) de otros médicos')),
-		h('div', { class: 'tarjeta' }, h('h3', null, 'Seguridad'), h('label', null, 'Cerrar sesión sin uso tras', bloqueo)),
+		h('div', { class: 'tarjeta' }, h('h3', null, 'Seguridad'), h('label', null, 'Cerrar sesión sin uso tras', bloqueo), h('p', { class: 'nota' }, 'No se aplica si al ingresar se marcó «Confiar en este dispositivo».')),
 		h('button', { class: 'primario', onclick: async () => { await A.guardar('config', cfg); S.config = cfg; S.rol = rolDe(S.usuario); await recargarDatos(); estado.textContent = 'Configuración guardada.'; } }, 'Guardar'),
 		estado));
 }

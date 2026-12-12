@@ -60,6 +60,12 @@ export async function guardar(clave, valor) {
 	tx.objectStore('kv').put(valor, clave);
 	await terminar(tx);
 }
+export async function quitar(clave) {
+	const db = await abrir();
+	const tx = db.transaction('kv', 'readwrite');
+	tx.objectStore('kv').delete(clave);
+	await terminar(tx);
+}
 export async function leerCifrado(clave) { return descifrarJson(await leer(clave)); }
 export async function guardarCifrado(clave, obj) { await guardar(clave, await cifrarJson(obj)); }
 
@@ -114,7 +120,7 @@ export async function borrarTodo() {
 	tx.objectStore('pacientes').clear();
 	tx.objectStore('medios').clear();
 	const kv = tx.objectStore('kv');
-	for (const k of ['estado', 'usuarios', 'indice', 'est', 'config', 'registro']) kv.delete(k);
+	for (const k of ['estado', 'usuarios', 'indice', 'est', 'config', 'registro', 'confianza']) kv.delete(k);
 	await terminar(tx);
 }
 
