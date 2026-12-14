@@ -1,6 +1,6 @@
 // Pestaña «Reportes»: cada reporte calcula tablas y gráficos a partir de las atenciones importadas,
 // y se puede ver, compartir (PDF o imagen del gráfico) e imprimir.
-import { h, poner, vaciar, hoyTexto, fechaCorta, primerDiaMes, sumarDias, edadPartes, turnoDe, semanaEpi,
+import { h, poner, vaciar, hoyTexto, fechaCorta, fechaHora, primerDiaMes, sumarDias, edadPartes, turnoDe, semanaEpi,
 	TURNOS, TURNO_CORTO, TIPOS, FINANCIADOR, prioridadTexto, numero, dos } from './util.js';
 import { NOTIFICABLES } from './notificables.js';
 import { dibujar, aBlob, tiene, NOMBRE_TIPO } from './graficos.js';
@@ -33,7 +33,7 @@ export const REPORTES = [
 
 let api = null;       // funciones y estado de app.js
 let _actual = null;   // reporte abierto
-const _filtro = { desde: null, hasta: null, dia: null, medico: null, medicoDia: null, turno: 0, tipo: 0, prioridad: 0 };
+const _filtro = { desde: null, hasta: null, dia: null, medico: null, medicoDia: null, medicoFebriles: null, turno: 0, tipo: 0, prioridad: 0 };
 const _tipoGrafico = {};
 
 export function configurar(funciones) { api = funciones; }
@@ -64,8 +64,9 @@ function vistaReporte(c, id) {
 	}
 	const otros = api.puede(def.permiso) && !S.soloMias;
 	// El HIS guarda su propio profesional para no cambiar el de los demás reportes
-	const campo = def.filtros === 'dia' ? 'medicoDia' : 'medico';
-	if (f[campo] == null || (!otros && f[campo] !== claveUsuario())) f[campo] = otros && def.filtros === 'periodo' ? '' : claveUsuario();
+	// Febriles también: en la PC es un reporte del profesional, así que abre con el usuario y no con «Todos»
+	const campo = def.filtros === 'dia' ? 'medicoDia' : def.id === 'febriles' ? 'medicoFebriles' : 'medico';
+	if (f[campo] == null || (!otros && f[campo] !== claveUsuario())) f[campo] = otros && campo === 'medico' ? '' : claveUsuario();
 	if (def.filtros === 'dia' && f.medicoDia === '') f.medicoDia = claveUsuario();
 
 	const desde = h('input', { type: 'date', value: f.desde });
@@ -105,8 +106,8 @@ function vistaReporte(c, id) {
 		if (def.requiere && (S.estVersion || 1) < def.requiere) return poner(salida, h('div', { class: 'aviso' }, 'Este reporte necesita un archivo exportado con la versión nueva de HCE. Exporte de nuevo en HCE e importe el archivo aquí.'));
 		const todasLasFilas = def.panel ? [] : filas(def, f);
 		const rep = def.panel ? calcularPanel(def, f) : CALCULOS[def.id](todasLasFilas.filter(valida), f, def);
-		const fuera = notaFuera(def, todasLasFilas);
-		if (fuera) rep.nota = rep.nota ? `${fuera} ${rep.nota}` : fuera;
+		rep.fuera = notaFuera(def, todasLasFilas);
+		rep.nota = [notaCorte(def, f), rep.fuera, rep.nota].filter(Boolean).join(' ');
 		rep.titulo = def.titulo;
 		rep.filtro = filtro;
 		rep.apaisado = def.apaisado;
@@ -152,10 +153,15 @@ function validas() {
 	return _validas;
 }
 function notaFuera(def, lista) {
-	const n = lista.filter(r => !valida(r) && (def.id !== 'febriles' || r[10] >= 38)).length;
+	const fuera = lista.filter(r => !valida(r)), n = fuera.length;
 	if (!n) return '';
-	return def.id === 'febriles' ? `No incluye ${n} ${n === 1 ? 'febril de una atención interrumpida o sin grabar' : 'febriles de atenciones interrumpidas o sin grabar'}.`
-		: `No incluye ${n} ${n === 1 ? 'atención interrumpida o sin grabar' : 'atenciones interrumpidas o sin grabar'}.`;
+	const feb = def.id === 'febriles' ? fuera.filter(r => r[10] >= 38).length : 0;
+	return `No incluye ${n} ${n === 1 ? 'atención interrumpida o sin grabar' : 'atenciones interrumpidas o sin grabar'}${feb ? ` (${feb} ${feb === 1 ? 'febril' : 'febriles'})` : ''}.`;
+}
+// El celular solo tiene lo que había en la PC al exportar: si el período llega a ese momento, se dice la hora
+function notaCorte(def, f) {
+	const g = api.S.estado?.generado || '';
+	return g && (def.filtros === 'dia' ? f.dia : f.hasta) >= g.slice(0, 10) ? `Datos exportados de HCE el ${fechaHora(g)}: lo registrado después en la PC no figura aquí.` : '';
 }
 
 // Panel: mismos filtros que Estadísticas de HCE (solo atenciones grabadas; las interrumpidas aparte) y prioridad opcional
@@ -185,7 +191,8 @@ function filas(def, f) {
 	const S = api.S;
 	// El HIS usa los turnos de la impresión de HCE: mañana hasta las 12:59, tarde 13–18, noche 19–23
 	if (def.filtros === 'dia') return S.est.filter(r => r[2] === f.dia && claveMedico(r) === f.medicoDia && (!f.turno || turnoHis(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
-	return S.est.filter(r => r[2] && r[2] >= f.desde && r[2] <= f.hasta && (!f.medico || claveMedico(r) === f.medico)
+	const clave = def.id === 'febriles' ? f.medicoFebriles : f.medico;
+	return S.est.filter(r => r[2] && r[2] >= f.desde && r[2] <= f.hasta && (!clave || claveMedico(r) === clave)
 		&& (!f.turno || (def.id === 'febriles' ? turnoHis : turnoDe)(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
 }
 
@@ -340,6 +347,9 @@ const CALCULOS = {
 		const tabla = { titulo: 'Atenciones febriles', cab: COLUMNAS.map(x => x[0]), filas: feb.map((r, i) => fila(r, paciente(r), null, i)),
 			// Para el texto de WhatsApp: sin documento, dirección ni tratamiento
 			texto: feb.map((r, i) => { const p = paciente(r); return [`${i + 1}. ${fechaCorta(r[2])}`, r[3], p?.hc ?? '', nombrePac(p), `${r[10]} °C`, codigos(r)]; }) };
+		// Con «Todos los profesionales»: cuánto es de cada uno, para comparar con la hoja de la PC, que es por profesional
+		const porMedico = contar(lista, claveMedico), febMedico = contar(feb, claveMedico);
+		const tablas = porMedico.size > 1 ? [{ titulo: 'Por profesional', cab: ['Profesional', 'Atenciones', 'Febriles'], filas: ordenar(porMedico).map(([k, n]) => [nombreMed(k), numero(n), numero(febMedico.get(k) || 0)]) }, tabla] : [tabla];
 		let completo = null;
 		return {
 			resumen: [['Atenciones', lista.length], ['Febriles (38 °C a más)', feb.length], ['De 38 a menos de 39 °C', feb.length - a39], ['De 39 °C a más', a39], ['Proporción de febriles', pct(feb.length, lista.length)]],
@@ -348,7 +358,7 @@ const CALCULOS = {
 				sem.size > 1 ? { titulo: 'Febriles por semana epidemiológica', tipo: 'columnas', temporal: true, datos: semanas.map(x => x[1]) } : null,
 				{ titulo: 'Diagnósticos en febriles', tipo: 'barras', datos: dx.slice(0, 8) },
 			].filter(Boolean),
-			tablas: [tabla],
+			tablas,
 			completar: () => completo ??= (async () => {
 				const fichas = new Map();
 				for (const [i, r] of feb.entries()) {
@@ -358,7 +368,7 @@ const CALCULOS = {
 				}
 			})(),
 			// El mismo formato de «Resumen con gráficos» de HCE en la PC
-			pdf: (rep, ctx) => febrilesPdf({ atenciones: lista.length, n38: feb.length - a39, n39: a39, dx: dx.slice(0, 6), semanas: semanas.map(x => x[1]), filas: tabla.filas, filtro: rep.filtro }, ctx),
+			pdf: (rep, ctx) => febrilesPdf({ atenciones: lista.length, n38: feb.length - a39, n39: a39, dx: dx.slice(0, 6), semanas: semanas.map(x => x[1]), filas: tabla.filas, filtro: [...rep.filtro, rep.fuera].filter(Boolean) }, ctx),
 		};
 	},
 
@@ -684,13 +694,13 @@ async function compartirExcel(rep) {
 async function compartirTexto(rep) {
 	const l = [`*${rep.titulo}*`, ...rep.filtro, ''];
 	if (rep.resumen) for (const [t, n] of rep.resumen) l.push(`• ${t}: ${typeof n === 'number' ? numero(n) : n}`);
-	const t = rep.tablas.find(x => x.filas.length && !x.ancha);
+	const t = rep.tablas.find(x => x.filas.length && x.texto) || rep.tablas.find(x => x.filas.length && !x.ancha);
 	if (t) {
 		l.push('', `*${t.titulo}*`);
 		for (const f of (t.texto || t.filas).slice(0, 12)) l.push(f.map(v => String(v ?? '').replace(/\n/g, ' ')).filter(Boolean).join(' · '));
 		if (t.filas.length > 12) l.push(`… y ${t.filas.length - 12} más (ver PDF).`);
 	}
-	l.push('', `HCE Móvil · datos al ${fechaCorta(api.contexto().datosAl)}`);
+	l.push('', `HCE Móvil · datos al ${fechaHora(api.contexto().datosAl)}`);
 	const texto = l.join('\n');
 	await api.registrar(`${rep.titulo} (texto)`, rep.filtro.join(' · '), []);
 	try {
@@ -718,7 +728,7 @@ async function imprimir(rep) {
 		rep.graficos.filter(g => tiene(g)).map(g => h('img', { class: 'imp-grafico', src: dibujar(g, 760, 2).toDataURL('image/png'), alt: g.titulo })),
 		rep.tablas.filter(t => t.filas.length).map(t => tablaHtml(t)),
 		rep.nota ? h('p', { class: 'imp-nota' }, rep.nota) : null,
-		h('p', { class: 'imp-nota' }, `HCE Móvil · impreso por ${ctx.usuario} · datos al ${fechaCorta(ctx.datosAl)}`));
+		h('p', { class: 'imp-nota' }, `HCE Móvil · impreso por ${ctx.usuario} · datos al ${fechaHora(ctx.datosAl)}`));
 	document.body.classList.toggle('apaisado', !!rep.apaisado);
 	document.body.classList.add('imprimiendo');
 	const fin = () => { document.body.classList.remove('imprimiendo', 'apaisado'); removeEventListener('afterprint', fin); };
@@ -766,7 +776,7 @@ export function reportePdf(rep, ctx) {
 	const n = doc.getNumberOfPages();
 	for (let i = 1; i <= n; i++) {
 		doc.setPage(i); doc.setFontSize(7); doc.setTextColor(110);
-		doc.text(`HCE Móvil · generado por ${ctx.usuario} el ${fechaCorta(ctx.ahora)} ${ctx.ahora.slice(11, 16)} · datos al ${fechaCorta(ctx.datosAl)}`, 10, H - 6);
+		doc.text(`HCE Móvil · generado por ${ctx.usuario} el ${fechaCorta(ctx.ahora)} ${ctx.ahora.slice(11, 16)} · datos al ${fechaHora(ctx.datosAl)}`, 10, H - 6);
 		doc.text(`Página ${i} de ${n}`, W - 10, H - 6, { align: 'right' });
 		doc.setTextColor(0);
 	}
@@ -802,4 +812,4 @@ function selectorMedico(permitirOtros, valor, conTodos) {
 	return sel;
 }
 
-export function reiniciar() { _actual = null; _filtro.medico = _filtro.medicoDia = _filtro.dia = null; }
+export function reiniciar() { _actual = null; _filtro.medico = _filtro.medicoDia = _filtro.medicoFebriles = _filtro.dia = null; }

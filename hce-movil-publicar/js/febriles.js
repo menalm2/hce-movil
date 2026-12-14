@@ -1,6 +1,6 @@
 // Monitoreo de febriles en PDF: el mismo formato compacto de HCE en la PC (DocumentoFebriles.cs).
 // A4 horizontal: totales, dona por temperatura y diagnósticos arriba; debajo, la lista con las columnas de la tabla de monitoreo.
-import { edadPartes, fechaCorta } from './util.js';
+import { edadPartes, fechaCorta, fechaHora } from './util.js';
 
 const AZUL = [27, 75, 135], VERDE = [42, 157, 143], PISTA = [234, 239, 244], LINEA = [160, 166, 173], GRIS = [90, 98, 107];
 const X0 = 8, ANCHO = 281, FONDO = 200, MIN_FILA = 3.9;
@@ -142,7 +142,7 @@ export function febrilesPdf(d, ctx) {
 	const total = doc.getNumberOfPages();
 	for (let i = 1; i <= total; i++) {
 		doc.setPage(i); letra(6.5, false, GRIS);
-		doc.text(`HCE Móvil · impreso por ${ctx.usuario} el ${fechaCorta(ctx.ahora)} ${ctx.ahora.slice(11, 16)} · datos al ${fechaCorta(ctx.datosAl)}`, X0, FONDO + 5);
+		doc.text(`HCE Móvil · impreso por ${ctx.usuario} el ${fechaCorta(ctx.ahora)} ${ctx.ahora.slice(11, 16)} · datos al ${fechaHora(ctx.datosAl)}`, X0, FONDO + 5);
 		doc.text(`Página ${i} de ${total}`, X0 + ANCHO, FONDO + 5, { align: 'right' });
 	}
 	return doc;
