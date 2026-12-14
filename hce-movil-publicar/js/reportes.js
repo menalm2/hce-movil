@@ -7,7 +7,7 @@ import { dibujar, aBlob, tiene, NOMBRE_TIPO } from './graficos.js';
 import { hisOficialPdf, turnoHis } from './his.js';
 import { febrilesPdf, edadBreve, tratamientoBreve, direccion, COLUMNAS } from './febriles.js';
 import { grabarVideo, puedeVideo } from './video.js';
-import { PANELES, grafico as graficoPanel, indicadores, tablaDe, grabada, interrumpida, PRIORIDAD } from './paneles.js';
+import { PANELES, grafico as graficoPanel, indicadores, tablaDe, grabada, interrumpida, cuentaEnFiebre, PRIORIDAD } from './paneles.js';
 
 // Fila de atención (ver filaEstadistica en app.js):
 // 0 consulta, 1 paciente, 2 fecha, 3 hora, 4 usuario, 5 cmp, 6 servicio, 7 prioridad, 8 [[cie, tipo]], 9 financiador, 10 T°, 11 [medicamentos]
@@ -105,7 +105,7 @@ function vistaReporte(c, id) {
 		if (def.filtros === 'periodo' && (!f.desde || !f.hasta || f.desde > f.hasta)) return poner(salida, h('p', { class: 'nota' }, 'Revise las fechas.'));
 		if (def.requiere && (S.estVersion || 1) < def.requiere) return poner(salida, h('div', { class: 'aviso' }, 'Este reporte necesita un archivo exportado con la versión nueva de HCE. Exporte de nuevo en HCE e importe el archivo aquí.'));
 		const todasLasFilas = def.panel ? [] : filas(def, f);
-		const rep = def.panel ? calcularPanel(def, f) : CALCULOS[def.id](todasLasFilas.filter(valida), f, def);
+		const rep = def.panel ? calcularPanel(def, f) : CALCULOS[def.id](todasLasFilas.filter(def.id === 'febriles' ? validaFebril : valida), f, def);
 		rep.fuera = notaFuera(def, todasLasFilas);
 		rep.nota = [notaCorte(def, f), rep.fuera, rep.nota].filter(Boolean).join(' ');
 		rep.titulo = def.titulo;
@@ -147,16 +147,23 @@ function vistaReporte(c, id) {
 const TURNOS_HOJA = ['Todos los turnos', 'Mañana (00:00–12:59)', 'Tarde (13:00–18:59)', 'Noche (19:00–23:59)'];
 // Como HCE en la PC: los reportes cuentan solo atenciones grabadas y sin interrumpir; se avisa cuántas quedan fuera
 const valida = r => grabada(r) && !interrumpida(r);
+// En los febriles también cuenta la interrumpida si se llegó a medir la temperatura
+const validaFebril = r => grabada(r) && cuentaEnFiebre(r);
+const textoInterrumpidas = n => n === 1 ? '1 atención interrumpida' : `${n} atenciones interrumpidas`;
 let _validas = null, _validasDe = null;
 function validas() {
 	if (_validasDe !== api.S.est) { _validasDe = api.S.est; _validas = api.S.est.filter(valida); }
 	return _validas;
 }
 function notaFuera(def, lista) {
-	const fuera = lista.filter(r => !valida(r)), n = fuera.length;
-	if (!n) return '';
-	const feb = def.id === 'febriles' ? fuera.filter(r => r[10] >= 38).length : 0;
-	return `No incluye ${n} ${n === 1 ? 'atención interrumpida o sin grabar' : 'atenciones interrumpidas o sin grabar'}${feb ? ` (${feb} ${feb === 1 ? 'febril' : 'febriles'})` : ''}.`;
+	if (def.id === 'febriles') {
+		const dentro = lista.filter(r => validaFebril(r) && interrumpida(r)), feb = dentro.filter(r => r[10] >= 38).length;
+		const sinT = lista.filter(r => grabada(r) && !cuentaEnFiebre(r)).length;
+		return [dentro.length ? `Incluye ${textoInterrumpidas(dentro.length)} con temperatura${feb ? ` (${feb} ${feb === 1 ? 'febril' : 'febriles'})` : ''}.` : '',
+			sinT ? `No incluye ${textoInterrumpidas(sinT)} sin temperatura.` : ''].filter(Boolean).join(' ');
+	}
+	const n = lista.filter(r => !valida(r)).length;
+	return n ? `No incluye ${n} ${n === 1 ? 'atención interrumpida o sin grabar' : 'atenciones interrumpidas o sin grabar'}.` : '';
 }
 // El celular solo tiene lo que había en la PC al exportar: si el período llega a ese momento, se dice la hora
 function notaCorte(def, f) {
@@ -168,15 +175,17 @@ function notaCorte(def, f) {
 function calcularPanel(def, f) {
 	const base = filas(def, f).filter(r => grabada(r) && (!f.prioridad || r[7] === f.prioridad));
 	const cs = base.filter(r => !interrumpida(r));
-	const ctx = { cs, conInterrumpidas: base, todas: api.S.est.filter(grabada), f, paciente, cie: api.S.cie, hoy: hoyTexto() };
+	const cf = base.filter(cuentaEnFiebre), mas = cf.length - cs.length;
+	const ctx = { cs, cf, conInterrumpidas: base, todas: api.S.est.filter(grabada), f, paciente, cie: api.S.cie, hoy: hoyTexto() };
 	const graficos = def.panel.graficos.map(([t, e]) => graficoPanel(t, e, ctx)).filter(Boolean);
 	const sinPanel = !api.S.est.some(r => r[14]);
 	return {
-		resumen: indicadores(cs, ctx.todas),
+		resumen: indicadores(cs, ctx.todas, cf),
 		graficos,
 		tablas: graficos.filter(tiene).map(tablaDe),
 		ocultarTablas: true,
 		nota: (f.prioridad ? PRIORIDAD[f.prioridad] + '. ' : '') + 'Mismas reglas que los paneles de Estadísticas de HCE.'
+			+ (mas ? ` Los febriles incluyen ${textoInterrumpidas(mas)} con temperatura.` : '')
 			+ (sinPanel ? ' Para tiempos, interrumpidas, sintomáticos y violencia, importe un archivo exportado con HCE actualizado.' : ''),
 	};
 }
@@ -343,10 +352,10 @@ const CALCULOS = {
 		const semanas = [...sem].sort((a, b) => a[0].localeCompare(b[0]));
 		const dx = ordenar(contar(feb, cies)).map(([k, n]) => [`${k} ${descCie(k)}`, n]);
 		const codigos = r => cies(r).join(', ');
-		const fila = (r, p, c, i) => [i + 1, `${fechaCorta(r[2])} ${r[3]}`.trim(), p?.hc ?? '', p?.doc ?? '', nombrePac(p), edadBreve(p?.nac, r[2]), direccion(p), String(r[10]), c ? tratamientoBreve(c) : '', codigos(r)];
+		const fila = (r, p, c, i) => [i + 1, `${fechaCorta(r[2])} ${r[3]}`.trim(), p?.hc ?? '', p?.doc ?? '', nombrePac(p), edadBreve(p?.nac, r[2]), direccion(p), String(r[10]), c ? tratamientoBreve(c) : '', [interrumpida(r) ? 'Interrumpida' : '', codigos(r)].filter(Boolean).join(' · ')];
 		const tabla = { titulo: 'Atenciones febriles', cab: COLUMNAS.map(x => x[0]), filas: feb.map((r, i) => fila(r, paciente(r), null, i)),
 			// Para el texto de WhatsApp: sin documento, dirección ni tratamiento
-			texto: feb.map((r, i) => { const p = paciente(r); return [`${i + 1}. ${fechaCorta(r[2])}`, r[3], p?.hc ?? '', nombrePac(p), `${r[10]} °C`, codigos(r)]; }) };
+			texto: feb.map((r, i) => { const p = paciente(r); return [`${i + 1}. ${fechaCorta(r[2])}`, r[3], p?.hc ?? '', nombrePac(p), `${r[10]} °C`, interrumpida(r) ? 'Interrumpida' : '', codigos(r)]; }) };
 		// Con «Todos los profesionales»: cuánto es de cada uno, para comparar con la hoja de la PC, que es por profesional
 		const porMedico = contar(lista, claveMedico), febMedico = contar(feb, claveMedico);
 		const tablas = porMedico.size > 1 ? [{ titulo: 'Por profesional', cab: ['Profesional', 'Atenciones', 'Febriles'], filas: ordenar(porMedico).map(([k, n]) => [nombreMed(k), numero(n), numero(febMedico.get(k) || 0)]) }, tabla] : [tabla];

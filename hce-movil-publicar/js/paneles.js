@@ -40,16 +40,18 @@ function etapa(p, f) { const e = edadAnios(p?.nac, f); return e < 0 ? 9 : e <= 1
 // Como RepositorioEstadisticas: solo atenciones grabadas; las interrumpidas se cuentan aparte
 export const grabada = r => !r[14] || r[14].g !== 0;
 export const interrumpida = r => !!r[14]?.i;
+// La fiebre medida en una atención interrumpida sí se cuenta, como «Monitoreo de febriles» de la PC
+export const cuentaEnFiebre = r => !interrumpida(r) || r[10] > 0;
 
-export function indicadores(cs, todas) {
+export function indicadores(cs, todas, cf = cs) {
 	const dias = new Set(cs.map(r => r[2])).size;
 	const reconsultas = reconsultas72(cs, todas).length;
-	const baja = cs.filter(r => r[10] >= 38 && r[10] < 39).length, alta = cs.filter(r => r[10] >= 39).length;
+	const baja = cf.filter(r => r[10] >= 38 && r[10] < 39).length, alta = cf.filter(r => r[10] >= 39).length;
 	return [
 		['Atenciones', cs.length], ['Atendidos', new Set(cs.map(r => r[1])).size], ['Promedio por día', dias ? Math.round(10 * cs.length / dias) / 10 : 0],
 		['Referidos', cs.filter(r => r[12] === 2).length], ['Reconsultas < 72 h', reconsultas],
 		['Febriles (≥38 °C)', baja + alta], ['38 a 38.9 °C', baja], ['39 °C a más', alta],
-		['Sin temperatura', cs.filter(r => !(r[10] > 0)).length], ['Prioridad III y >39 °C', cs.filter(r => r[6] === 1 && r[7] === 3 && r[10] > 39).length],
+		['Sin temperatura', cs.filter(r => !(r[10] > 0)).length], ['Prioridad III y >39 °C', cf.filter(r => r[6] === 1 && r[7] === 3 && r[10] > 39).length],
 	];
 }
 
@@ -79,9 +81,9 @@ function semanasDel(desde, hasta) {
 }
 const claveSemana = f => { const s = semanaEpi(f); return `${s.anio}-${dos(s.semana)}`; };
 
-// Un gráfico del panel. ctx: { cs (filtradas), todas (para reconsultas), conInterrumpidas, f, paciente, cie, hoy }
+// Un gráfico del panel. ctx: { cs (filtradas), cf (las de fiebre: también las interrumpidas con temperatura), todas (para reconsultas), conInterrumpidas, f, paciente, cie, hoy }
 export function grafico(tipo, estilo, ctx) {
-	const { cs, f } = ctx;
+	const { f } = ctx, cs = [11, 12, 13, 25].includes(tipo) ? ctx.cf : ctx.cs;
 	const tp = ESTILO[estilo];
 	switch (tipo) {
 		case 10: case 6: {
