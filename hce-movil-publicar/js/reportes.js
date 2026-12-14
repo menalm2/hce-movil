@@ -72,7 +72,7 @@ function vistaReporte(c, id) {
 	const hasta = h('input', { type: 'date', value: f.hasta });
 	const dia = h('select');
 	const medico = selectorMedico(otros, f[campo], def.filtros === 'periodo');
-	const turno = h('select', null, TURNOS.map((t, i) => h('option', { value: i }, t)));
+	const turno = h('select', null, (def.id === 'febriles' ? TURNOS_HOJA : TURNOS).map((t, i) => h('option', { value: i }, t)));
 	turno.value = f.turno;
 	const turnoHisSel = h('select', null, ['Todos los turnos', 'Mañana (hasta 12:59)', 'Tarde (13:00–18:59)', 'Noche (19:00–23:59)'].map((t, i) => h('option', { value: i }, t)));
 	turnoHisSel.value = f.turno;
@@ -83,7 +83,7 @@ function vistaReporte(c, id) {
 	// HIS: lista de los días que atendió el profesional elegido (los más recientes primero)
 	const diasDe = clave => {
 		const n = new Map();
-		for (const r of S.est) if (claveMedico(r) === clave && r[2]) n.set(r[2], (n.get(r[2]) || 0) + 1);
+		for (const r of validas()) if (claveMedico(r) === clave && r[2]) n.set(r[2], (n.get(r[2]) || 0) + 1);
 		return [...n].sort((a, b) => b[0].localeCompare(a[0]));
 	};
 	const llenarDias = () => {
@@ -103,7 +103,10 @@ function vistaReporte(c, id) {
 		const filtro = describirFiltro(def, f, medico, tipo);
 		if (def.filtros === 'periodo' && (!f.desde || !f.hasta || f.desde > f.hasta)) return poner(salida, h('p', { class: 'nota' }, 'Revise las fechas.'));
 		if (def.requiere && (S.estVersion || 1) < def.requiere) return poner(salida, h('div', { class: 'aviso' }, 'Este reporte necesita un archivo exportado con la versión nueva de HCE. Exporte de nuevo en HCE e importe el archivo aquí.'));
-		const rep = def.panel ? calcularPanel(def, f) : CALCULOS[def.id](filas(def, f), f, def);
+		const todasLasFilas = def.panel ? [] : filas(def, f);
+		const rep = def.panel ? calcularPanel(def, f) : CALCULOS[def.id](todasLasFilas.filter(valida), f, def);
+		const fuera = notaFuera(def, todasLasFilas);
+		if (fuera) rep.nota = rep.nota ? `${fuera} ${rep.nota}` : fuera;
 		rep.titulo = def.titulo;
 		rep.filtro = filtro;
 		rep.apaisado = def.apaisado;
@@ -139,6 +142,22 @@ function vistaReporte(c, id) {
 	calcular();
 }
 
+// Turnos de la hoja «Monitoreo de febriles» de la PC: se cierra por día, la madrugada va en la mañana
+const TURNOS_HOJA = ['Todos los turnos', 'Mañana (00:00–12:59)', 'Tarde (13:00–18:59)', 'Noche (19:00–23:59)'];
+// Como HCE en la PC: los reportes cuentan solo atenciones grabadas y sin interrumpir; se avisa cuántas quedan fuera
+const valida = r => grabada(r) && !interrumpida(r);
+let _validas = null, _validasDe = null;
+function validas() {
+	if (_validasDe !== api.S.est) { _validasDe = api.S.est; _validas = api.S.est.filter(valida); }
+	return _validas;
+}
+function notaFuera(def, lista) {
+	const n = lista.filter(r => !valida(r) && (def.id !== 'febriles' || r[10] >= 38)).length;
+	if (!n) return '';
+	return def.id === 'febriles' ? `No incluye ${n} ${n === 1 ? 'febril de una atención interrumpida o sin grabar' : 'febriles de atenciones interrumpidas o sin grabar'}.`
+		: `No incluye ${n} ${n === 1 ? 'atención interrumpida o sin grabar' : 'atenciones interrumpidas o sin grabar'}.`;
+}
+
 // Panel: mismos filtros que Estadísticas de HCE (solo atenciones grabadas; las interrumpidas aparte) y prioridad opcional
 function calcularPanel(def, f) {
 	const base = filas(def, f).filter(r => grabada(r) && (!f.prioridad || r[7] === f.prioridad));
@@ -159,7 +178,7 @@ function calcularPanel(def, f) {
 function describirFiltro(def, f, medico, tipo) {
 	const m = medico.selectedOptions[0]?.textContent || '';
 	if (def.filtros === 'dia') return [`${m} · ${fechaCorta(f.dia)} · ${['Todos los turnos', 'Turno mañana', 'Turno tarde', 'Turno noche'][f.turno]}${f.tipo ? ' · ' + tipo.selectedOptions[0]?.textContent : ''}`];
-	return [`${fechaCorta(f.desde)} al ${fechaCorta(f.hasta)} · ${m}`, [TURNOS[f.turno], f.tipo ? tipo.selectedOptions[0]?.textContent : 'Todos los servicios'].join(' · ')];
+	return [`${fechaCorta(f.desde)} al ${fechaCorta(f.hasta)} · ${m}`, [(def.id === 'febriles' ? TURNOS_HOJA : TURNOS)[f.turno], f.tipo ? tipo.selectedOptions[0]?.textContent : 'Todos los servicios'].join(' · ')];
 }
 
 function filas(def, f) {
@@ -167,7 +186,7 @@ function filas(def, f) {
 	// El HIS usa los turnos de la impresión de HCE: mañana hasta las 12:59, tarde 13–18, noche 19–23
 	if (def.filtros === 'dia') return S.est.filter(r => r[2] === f.dia && claveMedico(r) === f.medicoDia && (!f.turno || turnoHis(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
 	return S.est.filter(r => r[2] && r[2] >= f.desde && r[2] <= f.hasta && (!f.medico || claveMedico(r) === f.medico)
-		&& (!f.turno || turnoDe(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
+		&& (!f.turno || (def.id === 'febriles' ? turnoHis : turnoDe)(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
 }
 
 // ---------- Cálculos ----------
@@ -208,12 +227,12 @@ function capituloCie(cie) {
 }
 
 function filasSinFecha(f) {
-	return api.S.est.filter(r => r[2] && (!f.medico || claveMedico(r) === f.medico) && (!f.turno || turnoDe(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
+	return validas().filter(r => r[2] && (!f.medico || claveMedico(r) === f.medico) && (!f.turno || turnoDe(r[3]) === f.turno) && (!f.tipo || r[6] === f.tipo));
 }
 
 function primeraAtencion() {
 	const p = new Map();
-	for (const r of api.S.est) { const x = p.get(r[1]); if (!x || r[2] < x) p.set(r[1], r[2]); }
+	for (const r of validas()) { const x = p.get(r[1]); if (!x || r[2] < x) p.set(r[1], r[2]); }
 	return p;
 }
 
@@ -221,7 +240,7 @@ const CALCULOS = {
 	his(lista, f) {
 		const primera = primeraAtencion();
 		const delAnio = new Map();
-		for (const r of api.S.est) {
+		for (const r of validas()) {
 			const k = `${r[1]}|${r[2].slice(0, 4)}|${r[6]}`;
 			const x = delAnio.get(k);
 			if (!x || r[2] < x) delAnio.set(k, r[2]);
@@ -372,7 +391,7 @@ const CALCULOS = {
 	retornos(lista, f) {
 		// Para cada atención del período se busca la anterior del mismo paciente (aunque sea de antes del período)
 		const porPac = new Map();
-		for (const r of api.S.est) { if (!porPac.has(r[1])) porPac.set(r[1], []); porPac.get(r[1]).push(r); }
+		for (const r of validas()) { if (!porPac.has(r[1])) porPac.set(r[1], []); porPac.get(r[1]).push(r); }
 		for (const v of porPac.values()) v.sort((a, b) => minutos(a) - minutos(b));
 		const ids = new Set(lista.map(r => r[0]));
 		const ret = [];
